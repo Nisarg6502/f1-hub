@@ -17,9 +17,10 @@ const SESSION_TIME = {
 } as const;
 
 function heroNames(data: HomeData) {
+  if (data.seasonOver) return { raceName: "Season complete", base: "Season", hasGP: false, done: true };
   const raceName = data.nextRace?.raceName ?? "Next Grand Prix";
   const base = raceName.replace(" Grand Prix", "");
-  return { raceName, base, hasGP: base !== raceName };
+  return { raceName, base, hasGP: base !== raceName, done: false };
 }
 
 /**
@@ -37,7 +38,7 @@ export default function CountdownWidget({ data, size }: WidgetProps) {
 }
 
 function CountdownHero({ data }: { data: HomeData }) {
-  const { base, hasGP } = heroNames(data);
+  const { base, hasGP, done } = heroNames(data);
   const { nextRace, seasonYear, upcomingSessions } = data;
   const locality = nextRace?.Circuit?.Location?.locality;
   const circuit = nextRace?.Circuit?.circuitName;
@@ -76,12 +77,12 @@ function CountdownHero({ data }: { data: HomeData }) {
             <span className="block font-[family-name:var(--font-headline)] font-bold text-5xl sm:text-6xl md:text-[80px] tracking-[-2px] anim-fade">
               {base}
             </span>
-            {hasGP && (
+            {(hasGP || done) && (
               <span
                 className="block font-[family-name:var(--font-headline)] font-extrabold text-5xl sm:text-6xl md:text-[80px] tracking-[-2px] apex-flame-text anim-fade"
                 style={{ animationDelay: "0.12s" }}
               >
-                Grand Prix
+                {done ? "complete" : "Grand Prix"}
               </span>
             )}
           </h1>
@@ -91,9 +92,17 @@ function CountdownHero({ data }: { data: HomeData }) {
             style={{ animationDelay: "0.5s" }}
           />
 
-          <div className="mb-6 anim-rise" style={{ animationDelay: "0.35s" }}>
-            <CountdownTimer targetRace={nextRace ?? undefined} />
-          </div>
+          {done ? (
+            <p className="mb-6 max-w-[520px] text-base font-medium text-warm-300 anim-rise" style={{ animationDelay: "0.35s" }}>
+              All {data.season.total} rounds of {seasonYear} are run
+              {data.champion ? <>. {data.champion.name} is world champion</> : null}. The {seasonYear + 1} calendar
+              appears here once it is published.
+            </p>
+          ) : (
+            <div className="mb-6 anim-rise" style={{ animationDelay: "0.35s" }}>
+              <CountdownTimer targetRace={nextRace ?? undefined} />
+            </div>
+          )}
 
           {upcomingSessions.length > 0 && (
             <div className="flex flex-wrap items-center gap-4 anim-rise" style={{ animationDelay: "0.5s" }}>
@@ -107,7 +116,7 @@ function CountdownHero({ data }: { data: HomeData }) {
               <SessionChips sessions={upcomingSessions} />
             </div>
           )}
-          <ReminderCta />
+          {!done && <ReminderCta />}
         </div>
 
         <TiltCard
@@ -139,7 +148,7 @@ function SessionChips({ sessions, max = 4 }: { sessions: HomeData["upcomingSessi
 }
 
 function CountdownCard({ data, size }: { data: HomeData; size: "s" | "m" | "l" }) {
-  const { base, hasGP } = heroNames(data);
+  const { base, hasGP, done } = heroNames(data);
   const { nextRace, seasonYear, upcomingSessions } = data;
   const target = raceStartMs(nextRace?.date, nextRace?.time);
   const t = useCountdown(target);
@@ -164,13 +173,15 @@ function CountdownCard({ data, size }: { data: HomeData; size: "s" | "m" | "l" }
         }`}
       >
         {base}
-        {hasGP && size === "l" && <span className="block apex-flame-text font-extrabold">Grand Prix</span>}
+        {(hasGP || done) && size === "l" && (
+          <span className="block apex-flame-text font-extrabold">{done ? "complete" : "Grand Prix"}</span>
+        )}
       </div>
 
       <div className="relative mt-auto">
         {!t ? (
           <div className="font-[family-name:var(--font-headline)] text-xl font-bold text-warm-400">
-            Awaiting schedule
+            {data.seasonOver ? `See you in ${seasonYear + 1}` : "Awaiting schedule"}
           </div>
         ) : size === "s" ? (
           /* One number. A day count is what a glance at a small tile wants;

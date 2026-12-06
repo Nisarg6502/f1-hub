@@ -101,6 +101,10 @@ export interface HomeData {
   champion: { name: string; familyName: string; team: string; gap: number; pointsLeft: number } | null;
   remainingRaces: number;
   remainingSprints: number;
+  /** True once every dated race of the season has started. */
+  seasonOver: boolean;
+  /** The latest race when it has run but its results are not published yet. */
+  lastRacePending: { raceName: string; href: string } | null;
   /** Whether `RaceWeekGlimpse` will render anything. See `glimpseHasContent`. */
   raceWeekActive: boolean;
 }
@@ -155,11 +159,11 @@ export function buildHomeData({
     .map((race) => ({ race, ts: parseRaceMs(race.date, race.time) }))
     .filter((r): r is { race: Race; ts: number } => r.ts !== null);
 
-  const nextRace =
-    withTs.filter((r) => r.ts > nowMs).sort((a, b) => a.ts - b.ts)[0]?.race ??
-    races.find((r) => r.date) ??
-    races.at(-1) ??
-    null;
+  const upcoming = withTs.filter((r) => r.ts > nowMs).sort((a, b) => a.ts - b.ts)[0]?.race;
+  // Every dated race is behind us: the season is over. Falling back to the
+  // first race here once pointed the hero at round 1 with a 00:00 countdown.
+  const seasonOver = !upcoming && withTs.length > 0;
+  const nextRace = upcoming ?? (seasonOver ? null : (races.find((r) => r.date) ?? races.at(-1) ?? null));
 
   const completed = withTs.filter((r) => r.ts <= nowMs).sort((a, b) => b.ts - a.ts);
   const latestCompletedRace = completed[0]?.race;
@@ -258,6 +262,11 @@ export function buildHomeData({
         : null,
     remainingRaces,
     remainingSprints,
+    seasonOver,
+    lastRacePending:
+      latestCompletedRace && lastRaceResults.length === 0 && spoilers.lastRace.length === 0
+        ? { raceName: latestCompletedRace.raceName, href: `/schedule/${seasonYear}/${latestCompletedRace.round}` }
+        : null,
     raceWeekActive: glimpseHasContent(races, nowMs),
   };
 }
