@@ -90,6 +90,7 @@ export function LastRaceWidget({ data, size }: WidgetProps) {
   const winner = race?.podium[0];
   const winnerColor = getTeamColor(winner?.team);
   const gp = race ? race.raceName.replace(" Grand Prix", " GP") : null;
+  const pending = race ? null : data.lastRacePending;
 
   if (size === "l" && race) {
     return <LastRacePodium data={data} />;
@@ -97,7 +98,7 @@ export function LastRaceWidget({ data, size }: WidgetProps) {
 
   const compact = size === "s";
   return (
-    <TiltCard className={`${CARD} block ${compact ? "p-5 lg:p-[26px]" : "p-[26px] min-h-[224px]"}`}>
+    <TiltCard href={pending?.href} className={`${CARD} block ${compact ? "p-5 lg:p-[26px]" : "p-[26px] min-h-[224px]"}`}>
       <BentoDriverArt given={winner?.givenName} family={winner?.familyName} compact={compact} />
       <div className={compact ? "relative flex flex-col h-full" : "relative max-w-[62%]"}>
         <span className="font-bold text-[11px] tracking-[0.14em] uppercase text-warm-300 truncate">
@@ -108,9 +109,11 @@ export function LastRaceWidget({ data, size }: WidgetProps) {
             compact ? "text-[20px] mt-3 line-clamp-2" : "text-[22px] my-[14px] mb-[3px]"
           }`}
         >
-          {winner?.name || "TBC"}
+          {winner?.name || (pending ? "Results pending" : "TBC")}
         </div>
-        <div className="font-semibold text-xs text-warm-400 truncate">{gp ? `${gp} · Win` : "—"}</div>
+        <div className="font-semibold text-xs text-warm-400 truncate">
+          {gp ? `${gp} · Win` : pending ? pending.raceName.replace(" Grand Prix", " GP") : "—"}
+        </div>
         {winner?.time && (
           <div
             className={`inline-flex items-center gap-2 bg-primary-container/12 rounded-control self-start ${
@@ -191,6 +194,20 @@ function LastRacePodium({ data }: { data: WidgetProps["data"] }) {
 export function NextCircuitWidget({ data, size }: WidgetProps) {
   const c = data.nextCircuit;
   const shortCircuit = c.circuitName?.split(" ").slice(0, 2).join(" ") ?? "TBC";
+
+  if (data.seasonOver) {
+    return (
+      <TiltCard href="/circuits" className={`${CARD} p-[26px] min-h-[224px] flex flex-col h-full`} ariaLabel="Circuits">
+        <span className="relative font-bold text-[11px] tracking-[0.14em] uppercase text-flame">Next circuit</span>
+        <div className="relative font-[family-name:var(--font-headline)] font-bold text-[22px] leading-tight mt-3">
+          {data.seasonYear + 1} calendar TBA
+        </div>
+        <p className="relative mt-auto text-xs font-semibold text-warm-400">
+          The {data.seasonYear} season is over. Browse every circuit in the meantime →
+        </p>
+      </TiltCard>
+    );
+  }
 
   if (size === "s") {
     // The old card. Its map was a fixed 100px; here it takes whatever height
