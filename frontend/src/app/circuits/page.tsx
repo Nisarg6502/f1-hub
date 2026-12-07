@@ -36,21 +36,22 @@ export default async function CircuitsPage() {
     // Backend offline
   }
 
-  // Feature the next upcoming round if we can find one, else the opener.
+  // Feature the next upcoming round; once the season is over, the finale.
   // A Server Component renders once per request with no re-render replay to
   // make this unstable — the purity rule guards Client Component render
   // bodies, which React Compiler can re-invoke; it has no such concern here.
   // eslint-disable-next-line react-hooks/purity
   const nowMs = Date.now();
-  const featured =
+  const upcoming =
     races.find((r) => {
       if (!r.date) return false;
       const t = new Date(
         `${r.date}T${r.time ?? "12:00:00Z"}`.replace(/Z?$/, "Z")
       ).getTime();
       return !Number.isNaN(t) && t > nowMs;
-    }) ??
-    races[0];
+    });
+  const seasonOver = !upcoming && races.some((r) => r.date);
+  const featured = upcoming ?? (seasonOver ? races.at(-1) : races[0]);
 
   const featuredImagePath = featured
     ? getCircuitImagePath(
@@ -77,7 +78,7 @@ export default async function CircuitsPage() {
           <div className="relative z-10 p-8">
             <div className="flex flex-wrap items-center gap-2.5 mb-3">
               <span className="font-bold text-[10px] tracking-[0.12em] uppercase px-2.5 py-1.5 rounded-lg bg-primary-container/16 text-primary">
-                Featured track
+                {seasonOver ? "Season finale" : "Featured track"}
               </span>
               {featured && (
                 <span className="font-semibold text-[11px] tracking-[0.08em] uppercase text-warm-400">
