@@ -1,6 +1,6 @@
 # APEX — Feature Inventory
 
-**What this app is.** APEX is a Formula 1 season hub: a dark, warm-orange "glassmorphism" web app that answers *when is the next race, who is winning, what happened last weekend, and who/what is on the grid*. It is built as a Next.js App Router frontend talking to a FastAPI backend, which in turn caches data from the Ergast API (via the Jolpica mirror), FastF1, and OpenF1 into MongoDB. There are twelve navigable routes covering the calendar, per-race results down to individual practice sessions, both championship tables, driver and team profiles, circuit maps, a WebGL 3D elevation model for circuits with baked geometry, a strategy "Pitwall" view, a 75-year cross-season heritage page, and a real-pace race replay with phone-as-second-screen pairing. A retrieval-grounded chat assistant runs alongside all of it as a panel rather than a route, served by a separate `f1-agent` Cloud Run service. Everything is readable without signing in. Optional [accounts](#accounts-signin-account--optional) add synced favourites, preferences and (with the chat-history work) saved conversations; there is no other user-generated content. It self-describes in the footer as a "Concept prototype · not affiliated with Formula 1".
+**What this app is.** APEX is a Formula 1 season hub: a dark, warm-orange "glassmorphism" web app that answers *when is the next race, who is winning, what happened last weekend, and who/what is on the grid*. It is built as a Next.js App Router frontend talking to a FastAPI backend, which in turn caches data from the Ergast API (via the Jolpica mirror), FastF1, and OpenF1 into MongoDB. There are fourteen navigable routes covering the calendar, per-race results down to individual practice sessions, both championship tables, driver and team profiles, circuit maps, a WebGL 3D elevation model for circuits with baked geometry, a strategy "Pitwall" view, a 75-year cross-season heritage page, a real-pace race replay with phone-as-second-screen pairing, and Ghost laps: real qualifying laps raced against each other in 3D, which a visitor can drive against. A retrieval-grounded chat assistant runs alongside all of it as a panel rather than a route, served by a separate `f1-agent` Cloud Run service. Everything is readable without signing in. Optional [accounts](#accounts-signin-account--optional) add synced favourites, preferences and (with the chat-history work) saved conversations; there is no other user-generated content. It self-describes in the footer as a "Concept prototype · not affiliated with Formula 1".
 
 This document describes what is on `main` today. Anything present in the UI but non-functional is collected in [Known gaps](#known-gaps--not-yet-functional) rather than mixed in below.
 
@@ -19,6 +19,8 @@ This document describes what is on `main` today. Anything present in the UI but 
 | `/teams` | Constructor cards plus a power-unit grouping |
 | `/circuits` | Featured track, cross-track "Circuit DNA" comparison, and a gallery of every circuit with detail modals |
 | `/circuits/[circuitId]` | 3D elevation model of one circuit, rendered in WebGL. Any curated circuit works: one without a payload yet offers a "Generate 3D view" button that runs the elevation build on demand. A `circuitId` with no curated spec 404s |
+| `/ghost` | Ghost laps index — every pole lap of the season going round its circuit in real time |
+| `/ghost/[season]/[round]` | One round's qualifying laps raced as ghosts in 3D, and a drivable lap against them. Full screen, no site chrome |
 | `/watch` | Race replay index — pick a completed round to replay |
 | `/watch/[raceId]` | Real-pace race replay: a lap-indexed timing tower that plays a finished race back at the speed it happened, plus phone-as-second-screen pairing |
 | `/signin` | Optional sign-in: Google or an email magic link. Hidden when accounts are not configured |
@@ -31,7 +33,7 @@ Two further routes exist and are deliberately **not** linked from anywhere: `/pi
 
 ## Global chrome (present on every page)
 
-**Top navigation bar** — sticky, translucent, blurred. On the left: the APEX wordmark with a glowing dot (links home) and eight desktop links — Home, Schedule, Watch, Standings, Drivers, Teams, Circuits, History. The desktop bar turns on at ~900px rather than the `md` breakpoint, because at 768px the labels overflowed and "History" rendered as "Histor". The active link is marked with an orange underline that animates between items as you navigate. On the right: a functional search input (desktop `lg` and up — see below) and a "Season 2026" label.
+**Top navigation bar** — sticky, translucent, blurred. On the left: the APEX wordmark with a glowing dot (links home) and nine desktop links — Home, Schedule, Watch, Standings, Drivers, Teams, Circuits, Ghost laps, History. The desktop bar turns on at ~900px rather than the `md` breakpoint, because at 768px the labels overflowed and "History" rendered as "Histor". The active link is marked with an orange underline that animates between items as you navigate. On the right: a functional search input (desktop `lg` and up — see below) and a "Season 2026" label.
 
 **Global search** — the nav search box filters the current season's drivers, constructors, and circuits client-side (reusing the same standings/races/circuit-details data other pages already fetch) as you type, in a liquid-glass dropdown matching the compare-drivers/tire-stints popover pattern. Requires 2+ characters; shows a "No results" state otherwise. Selecting a driver or circuit opens that entity's existing modal (`driver-modal.tsx` / `circuit-details-modal.tsx`); selecting a team navigates to `/teams`. Escape and click-outside close it; respects `prefers-reduced-motion`.
 
@@ -238,9 +240,25 @@ A circuit with no curated `CircuitSpec` at all 404s rather than rendering an emp
 
 ---
 
+## Ghost laps (`/ghost`, `/ghost/[season]/[round]`)
+
+`/ghost` draws every circuit of the season as a line coloured by speed, with a dot going round each at the speed the pole car really did. All of them share one clock.
+
+A round's page puts the top ten's best qualifying laps on the real circuit together. Position, speed, throttle, brake and gear come from F1's timing feed through OpenF1, baked to static files by `scripts/build_ghost_laps.py`, so no visitor's page load touches OpenF1. The road is the surveyed one from the 3D viewer, except at Sepang, which has no survey and is rebuilt from the cars' own GPS.
+
+**Watch.** Five cameras (TV, chase, onboard, helicopter, map), full, half and quarter speed, a running order to choose who is on track and who to follow, a map coloured by who is ahead where, and a speed and gap chart that doubles as the scrubber. The road can be painted with speed or with throttle and braking. Engine sound is synthesised from the recorded rpm and throttle; nothing plays before a click.
+
+**Drive.** Keyboard, gamepad or touch, with braking and steering help that can each be switched off. The car is a simplified model whose grip is fitted corner by corner to the pole lap, so a perfect lap is about pole. The finished lap is placed in the real qualifying order, best laps stay on the device (`localStorage`), and *Send your ghost* puts the whole lap in a link: whoever opens it races that exact lap. Nothing is uploaded.
+
+**Where the data is estimated, the page says so.** The feed sometimes freezes for a few seconds; those stretches are filled from another car at the same place and recorded in the file as `filled`. Buildings and woodland are OpenStreetMap; stands, barriers and floodlights are set dressing.
+
+Rounds hidden by spoiler-free mode show no pole on the index and a shield on their own page. A browser without WebGL gets an explanation and the lap in words. Linked from the nav, a home widget, the Qualifying tab of a race, and each circuit.
+
+---
+
 ## Race replay (`/watch`, `/watch/[raceId]`)
 
-`/watch` lists completed rounds to replay. `/watch/[raceId]` plays one back **at the pace it actually happened**: a clock advances in real time and a timing tower re-orders itself at each crossing, rather than animating cars on a track — this app has no position data, and the module says so rather than inventing it.
+`/watch` lists completed rounds to replay. `/watch/[raceId]` plays one back **at the pace it actually happened**: a clock advances in real time and a timing tower re-orders itself at each crossing, rather than animating cars on a track — there is no position data for races here (Ghost laps has it for qualifying laps only), and the module says so rather than inventing it.
 
 Built on the official lap record. Positions, gaps and intervals are exact at every crossing and OpenF1's fill is corrected there; a carried-forward sample used to go stale during long stops and safety cars, which is why the correction exists. The `PIT` state is keyed on the driver's *own* lap rather than the leader's, so a long stop keeps its flag.
 

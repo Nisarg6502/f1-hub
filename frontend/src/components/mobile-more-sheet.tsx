@@ -25,6 +25,12 @@ import { SpoilerSettingsPanel } from "./spoiler-settings";
 /** Destinations, in the order they earn a phone visitor's attention. */
 const items = [
   {
+    href: "/ghost",
+    icon: "timer",
+    label: "Ghost laps",
+    blurb: "Ride every pole lap in 3D, then drive against it",
+  },
+  {
     href: "/circuits",
     icon: "route",
     label: "Circuits",

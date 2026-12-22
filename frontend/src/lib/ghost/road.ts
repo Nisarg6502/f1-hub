@@ -1,0 +1,272 @@
+/**
+ * The road as a continuous surface.
+ *
+ * `build-ribbon.ts` answers "where is sample 412?". A car needs "where is
+ * 1,648.37 metres past the line, 2.1 m right of centre, and which way is up?",
+ * sixty times a second and without a step between samples, so this keeps a finer
+ * copy of the centreline and interpolates it.
+ *
+ * World axes match the rest of the 3D code: x east, y up, z south.
+ */
+
+import type { GhostTrack } from "./types";
+
+/** Target spacing. Under this, Monaco's 11 m-radius hairpin stops looking like a polygon. */
+const FINE_SPACING_M = 1.6;
+
+export interface RoadPose {
+  x: number;
+  y: number;
+  z: number;
+  /** Unit direction of travel along the centreline. */
+  tx: number;
+  ty: number;
+  tz: number;
+  /** Unit vector to the right, including banking. */
+  rx: number;
+  ry: number;
+  rz: number;
+  /** Unit surface normal. */
+  nx: number;
+  ny: number;
+  nz: number;
+}
+
+export const emptyPose = (): RoadPose => ({
+  x: 0, y: 0, z: 0, tx: 1, ty: 0, tz: 0, rx: 0, ry: 0, rz: 1, nx: 0, ny: 1, nz: 0,
+});
+
+function catmull(p0: number, p1: number, p2: number, p3: number, u: number): number {
+  return (
+    0.5 *
+    (2 * p1 +
+      (p2 - p0) * u +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u +
+      (3 * p1 - p0 - 3 * p2 + p3) * u * u * u)
+  );
+}
+
+/** Triangular moving average round the loop, in place, on one interleaved channel. */
+function soften(values: Float32Array, stride: number, offset: number, reach: number) {
+  const n = values.length / stride;
+  const source = Float32Array.from({ length: n }, (_, i) => values[i * stride + offset]);
+  for (let i = 0; i < n; i += 1) {
+    let sum = 0;
+    let weight = 0;
+    for (let j = -reach; j <= reach; j += 1) {
+      const w = reach + 1 - Math.abs(j);
+      sum += source[(i + j + n) % n] * w;
+      weight += w;
+    }
+    values[i * stride + offset] = sum / weight;
+  }
+}
+
+export class Road {
+  readonly length: number;
+  readonly count: number;
+  readonly spacing: number;
+  readonly center: Float32Array;
+  readonly tangent: Float32Array;
+  readonly right: Float32Array;
+  readonly normal: Float32Array;
+  /** Signed curvature in 1/m, positive turning right. */
+  readonly curvature: Float32Array;
+  readonly halfLeft: Float32Array;
+  readonly halfRight: Float32Array;
+  readonly min = { x: Infinity, y: Infinity, z: Infinity };
+  readonly max = { x: -Infinity, y: -Infinity, z: -Infinity };
+  readonly diagonal: number;
+
+  constructor(readonly track: GhostTrack) {
+    const n = track.e_dm.length;
+    const factor = Math.max(1, Math.round(track.sample_spacing_m / FINE_SPACING_M));
+    const count = n * factor;
+    this.count = count;
+    this.length = track.length_m;
+    this.spacing = track.length_m / count;
+    this.center = new Float32Array(count * 3);
+    this.tangent = new Float32Array(count * 3);
+    this.right = new Float32Array(count * 3);
+    this.normal = new Float32Array(count * 3);
+    this.curvature = new Float32Array(count);
+    this.halfLeft = new Float32Array(count);
+    this.halfRight = new Float32Array(count);
+
+    const wrap = (i: number) => ((i % n) + n) % n;
+    const spline = (values: number[], i: number, u: number) =>
+      catmull(values[wrap(i - 1)], values[wrap(i)], values[wrap(i + 1)], values[wrap(i + 2)], u);
+    const linear = (values: number[], i: number, u: number) =>
+      values[wrap(i)] + (values[wrap(i + 1)] - values[wrap(i)]) * u;
+
+    const left = track.half_width_dm_l;
+    const rightWidth = track.half_width_dm_r;
+    for (let k = 0; k < count; k += 1) {
+      const i = Math.floor(k / factor);
+      const u = (k % factor) / factor;
+      const x = spline(track.e_dm, i, u) / 10;
+      const y = spline(track.u_dm, i, u) / 10;
+      const z = -spline(track.n_dm, i, u) / 10;
+      this.center[k * 3] = x;
+      this.center[k * 3 + 1] = y;
+      this.center[k * 3 + 2] = z;
+      this.halfLeft[k] = (left ? linear(left, i, u) : track.half_width_dm_const) / 10;
+      this.halfRight[k] = (rightWidth ? linear(rightWidth, i, u) : track.half_width_dm_const) / 10;
+    }
+    // The payload is stored in decimetres. A ten-centimetre step is nothing from
+    // above, but down a long lens it is a visibly crooked white line, and a
+    // height step is a bump the chase camera rides over. Smoothing is kept short
+    // in plan, where it would cut corners, and longer in height and width.
+    const metres = (m: number) => Math.max(1, Math.round(m / this.spacing));
+    soften(this.center, 3, 0, metres(4));
+    soften(this.center, 3, 2, metres(4));
+    soften(this.center, 3, 1, metres(16));
+    soften(this.halfLeft, 1, 0, metres(14));
+    soften(this.halfRight, 1, 0, metres(14));
+    for (let k = 0; k < count; k += 1) {
+      const [x, y, z] = this.center.subarray(k * 3, k * 3 + 3);
+      this.min.x = Math.min(this.min.x, x);
+      this.min.y = Math.min(this.min.y, y);
+      this.min.z = Math.min(this.min.z, z);
+      this.max.x = Math.max(this.max.x, x);
+      this.max.y = Math.max(this.max.y, y);
+      this.max.z = Math.max(this.max.z, z);
+    }
+    this.diagonal = Math.hypot(this.max.x - this.min.x, this.max.z - this.min.z);
+
+    for (let k = 0; k < count; k += 1) {
+      const a = ((k - 1 + count) % count) * 3;
+      const b = ((k + 1) % count) * 3;
+      let tx = this.center[b] - this.center[a];
+      let ty = this.center[b + 1] - this.center[a + 1];
+      let tz = this.center[b + 2] - this.center[a + 2];
+      const tl = Math.hypot(tx, ty, tz) || 1;
+      tx /= tl; ty /= tl; tz /= tl;
+      // right = tangent x up, then normal = right x tangent.
+      const flat = Math.hypot(tx, tz) || 1;
+      let rx = -tz / flat;
+      let ry = 0;
+      let rz = tx / flat;
+      let nx = ry * tz - rz * ty;
+      let ny = rz * tx - rx * tz;
+      let nz = rx * ty - ry * tx;
+      const bank = track.bank_ddeg
+        ? (linear(track.bank_ddeg, Math.floor(k / factor), (k % factor) / factor) / 10) *
+          (Math.PI / 180)
+        : 0;
+      if (bank !== 0) {
+        const c = Math.cos(bank);
+        const s = Math.sin(bank);
+        // The same sense as applyAxisAngle(tangent, bank) in build-ribbon.ts:
+        // tangent x right is -normal, and tangent x normal is right.
+        const r = [rx * c - nx * s, ry * c - ny * s, rz * c - nz * s];
+        const m = [nx * c + rx * s, ny * c + ry * s, nz * c + rz * s];
+        [rx, ry, rz] = r;
+        [nx, ny, nz] = m;
+      }
+      this.tangent.set([tx, ty, tz], k * 3);
+      this.right.set([rx, ry, rz], k * 3);
+      this.normal.set([nx, ny, nz], k * 3);
+    }
+
+    // Curvature from heading change over a few metres, then lightly smoothed.
+    // From adjacent samples it would be dominated by decimetre quantisation.
+    const reach = Math.max(1, Math.round(6 / this.spacing));
+    const rough = new Float32Array(count);
+    for (let k = 0; k < count; k += 1) {
+      const a = ((k - reach + count) % count) * 3;
+      const b = ((k + reach) % count) * 3;
+      const h0 = Math.atan2(this.tangent[a + 2], this.tangent[a]);
+      const h1 = Math.atan2(this.tangent[b + 2], this.tangent[b]);
+      let turn = h1 - h0;
+      if (turn > Math.PI) turn -= 2 * Math.PI;
+      if (turn < -Math.PI) turn += 2 * Math.PI;
+      rough[k] = turn / (2 * reach * this.spacing);
+    }
+    const soft = Math.max(1, Math.round(4 / this.spacing));
+    for (let k = 0; k < count; k += 1) {
+      let sum = 0;
+      for (let j = -soft; j <= soft; j += 1) sum += rough[(k + j + count) % count];
+      this.curvature[k] = sum / (2 * soft + 1);
+    }
+  }
+
+  /** Nearest stored sample for a distance, wrapped into the lap. */
+  indexAt(s: number): number {
+    const wrapped = ((s % this.length) + this.length) % this.length;
+    return Math.min(this.count - 1, Math.floor(wrapped / this.spacing));
+  }
+
+  private mix(values: Float32Array, s: number): number {
+    const wrapped = (((s % this.length) + this.length) % this.length) / this.spacing;
+    const i = Math.floor(wrapped) % this.count;
+    const u = wrapped - Math.floor(wrapped);
+    return values[i] + (values[(i + 1) % this.count] - values[i]) * u;
+  }
+
+  curvatureAt(s: number): number {
+    return this.mix(this.curvature, s);
+  }
+
+  /** Road edge on one side, metres from the centreline. */
+  edgeAt(s: number, side: -1 | 1): number {
+    return this.mix(side === -1 ? this.halfLeft : this.halfRight, s);
+  }
+
+  /** Position and orientation at a place on (or beside) the road. */
+  pose(s: number, lat: number, out: RoadPose): RoadPose {
+    const wrapped = (((s % this.length) + this.length) % this.length) / this.spacing;
+    const i = Math.floor(wrapped) % this.count;
+    const j = (i + 1) % this.count;
+    const u = wrapped - Math.floor(wrapped);
+    const at = (values: Float32Array, axis: number) =>
+      values[i * 3 + axis] + (values[j * 3 + axis] - values[i * 3 + axis]) * u;
+
+    let tx = at(this.tangent, 0), ty = at(this.tangent, 1), tz = at(this.tangent, 2);
+    let rx = at(this.right, 0), ry = at(this.right, 1), rz = at(this.right, 2);
+    const tl = Math.hypot(tx, ty, tz) || 1;
+    tx /= tl; ty /= tl; tz /= tl;
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    rx /= rl; ry /= rl; rz /= rl;
+    out.tx = tx; out.ty = ty; out.tz = tz;
+    out.rx = rx; out.ry = ry; out.rz = rz;
+    out.nx = ry * tz - rz * ty;
+    out.ny = rz * tx - rx * tz;
+    out.nz = rx * ty - ry * tx;
+    out.x = at(this.center, 0) + rx * lat;
+    out.y = at(this.center, 1) + ry * lat;
+    out.z = at(this.center, 2) + rz * lat;
+    return out;
+  }
+
+  /**
+   * Where a world position is on the lap, searching outward from a known index.
+   *
+   * Local on purpose. Suzuka crosses over itself and most circuits have two
+   * straights a few metres apart; a global nearest-point search would let a car
+   * hop between them.
+   */
+  locate(x: number, z: number, hint: number, window = 24): { index: number; s: number; lat: number } {
+    let best = hint;
+    let bestD = Infinity;
+    for (let k = -window; k <= window; k += 1) {
+      const i = (hint + k + this.count) % this.count;
+      const dx = this.center[i * 3] - x;
+      const dz = this.center[i * 3 + 2] - z;
+      const d = dx * dx + dz * dz;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    const dx = x - this.center[best * 3];
+    const dz = z - this.center[best * 3 + 2];
+    const tx = this.tangent[best * 3];
+    const tz = this.tangent[best * 3 + 2];
+    const flat = Math.hypot(tx, tz) || 1;
+    const along = (dx * tx + dz * tz) / flat;
+    const lat = (dx * -tz + dz * tx) / flat;
+    const s = best * this.spacing + Math.max(-this.spacing, Math.min(this.spacing, along));
+    return { index: best, s: ((s % this.length) + this.length) % this.length, lat };
+  }
+}

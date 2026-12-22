@@ -15,6 +15,7 @@ const navItems = [
   { href: "/drivers", label: "Drivers" },
   { href: "/teams", label: "Teams" },
   { href: "/circuits", label: "Circuits" },
+  { href: "/ghost", label: "Ghost laps" },
   { href: "/history", label: "History" },
 ];
 

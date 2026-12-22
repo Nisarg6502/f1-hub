@@ -23,6 +23,7 @@ import { parseRaceParams } from "@/lib/share";
 import SpoilerShield from "@/components/spoiler-shield";
 import { getSpoilerContext } from "@/lib/spoilers-server";
 import { redactWinners } from "@/lib/spoilers";
+import { ghostHref } from "@/lib/ghost/manifest";
 
 interface PageProps {
   params: Promise<{
@@ -439,6 +440,7 @@ export default async function RaceDetailPage({ params }: PageProps) {
       ) : (
       <SessionTabs
         race={race}
+        ghostHref={ghostHref(season, round)}
         results={results}
         qualifyingResults={qualifyingResults}
         sprintResults={sprintResults}

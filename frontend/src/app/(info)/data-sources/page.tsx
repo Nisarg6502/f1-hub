@@ -13,7 +13,7 @@ export default function DataSourcesPage() {
       <h1>Data sources</h1>
       <p className="lede">
         APEX has no data of its own. Every number on this site was published by
-        someone else, and the five upstreams below settle at genuinely different
+        someone else, and the upstreams below settle at genuinely different
         speeds. This page exists so you can tell which one you are looking at.
       </p>
 
@@ -47,10 +47,14 @@ export default function DataSourcesPage() {
                 </a>
               </td>
               <td>
-                Near-live timing on Watch, and the per-session weather
-                on every race page
+                Near-live timing on Watch, the per-session weather on every
+                race page, and the car positions and telemetry behind{" "}
+                <Link href="/ghost">Ghost laps</Link>
               </td>
-              <td>Seconds to minutes behind</td>
+              <td>
+                Seconds to minutes behind; ghost laps are built once, after
+                qualifying
+              </td>
             </tr>
             <tr>
               <td>
@@ -85,6 +89,19 @@ export default function DataSourcesPage() {
                 </a>
               </td>
               <td>Circuit elevation, used to build the 3D track models</td>
+              <td>Built once per circuit</td>
+            </tr>
+            <tr>
+              <td>
+                <a
+                  href="https://www.openstreetmap.org/copyright"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  OpenStreetMap
+                </a>
+              </td>
+              <td>Buildings and woodland around the 3D circuits</td>
               <td>Built once per circuit</td>
             </tr>
           </tbody>

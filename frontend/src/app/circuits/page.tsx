@@ -5,6 +5,7 @@ import {
   getCircuitDetails,
 } from "@/lib/api";
 import { getCircuitImagePath } from "@/lib/circuit-images";
+import { ghostLapsByCircuit } from "@/lib/ghost/manifest";
 import CircuitsGallery from "@/components/circuits-gallery";
 import CircuitDnaCompare from "@/components/circuit-dna-compare";
 import TrackMap from "@/components/track-map";
@@ -106,7 +107,7 @@ export default async function CircuitsPage() {
         detail
       </div>
 
-      <CircuitsGallery races={races} circuitDetails={circuitDetails} />
+      <CircuitsGallery races={races} circuitDetails={circuitDetails} ghostLaps={ghostLapsByCircuit()} />
 
       {/* CC BY-SA 3.0 requires attribution — the Saudi Arabia (Jeddah) track
           outline is the only circuit asset under that license; the rest are

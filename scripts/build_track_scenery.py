@@ -70,11 +70,18 @@ IMAGERY_RELEASE: dict[str, tuple[int, str]] = {
 }
 
 
-def load_payload(circuit_id: str) -> dict | None:
-    """The track payload, from the bundled copy or the asset bucket. None if neither has it."""
-    local = REPO / "frontend" / "public" / "tracks" / f"{circuit_id}.json"
-    if local.exists():
-        return json.loads(local.read_text(encoding="utf-8"))
+def load_payload(circuit_id: str, folder: str | None = None) -> dict | None:
+    """The track payload, from the bundled copy or the asset bucket. None if neither has it.
+
+    `folder` is searched first, for a circuit built locally and not published.
+    """
+    folders = [REPO / "frontend" / "public" / "tracks"]
+    if folder:
+        folders.insert(0, Path(folder))
+    for candidate in folders:
+        local = candidate / f"{circuit_id}.json"
+        if local.exists():
+            return json.loads(local.read_text(encoding="utf-8"))
     request = urllib.request.Request(
         f"{ASSET_BASE}/tracks/{circuit_id}.json", headers={"User-Agent": USER_AGENT}
     )
@@ -263,6 +270,9 @@ def main(argv: list[str] | None = None) -> int:
         help="every curated circuit that already has a track payload",
     )
     parser.add_argument(
+        "--tracks", help="folder to look in first for track payloads (unpublished local builds)"
+    )
+    parser.add_argument(
         "--out",
         default=DEFAULT_OUT,
         help="output directory, or a gs://bucket/prefix destination "
@@ -279,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
 
     failures = 0
     for circuit_id in wanted:
-        payload = load_payload(circuit_id)
+        payload = load_payload(circuit_id, args.tracks)
         if payload is None:
             print(f"{circuit_id}: no track payload yet — skipped")
             continue

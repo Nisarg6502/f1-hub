@@ -63,6 +63,7 @@ export const WIDGET_TYPES = [
   "leader",
   "last-race",
   "next-circuit",
+  "ghost-lap",
   "real-world",
   "driver-standings",
   "constructor-standings",
@@ -119,6 +120,9 @@ export const WIDGET_CATALOGUE: Record<WidgetType, WidgetSpec> = {
   leader: { sizes: ["s", "m"], defaultSize: "m", revealsResults: true, unique: true },
   "last-race": { sizes: ["s", "m", "l"], defaultSize: "m", revealsResults: true, unique: true },
   "next-circuit": { sizes: ["s", "m", "l"], defaultSize: "m", revealsResults: false, unique: true },
+  // Names a pole-sitter, but the server only ever picks a round the visitor has
+  // not hidden, so there is nothing for the shield to cover.
+  "ghost-lap": { sizes: ["l", "full"], defaultSize: "full", revealsResults: false, unique: true },
   "real-world": { sizes: ["l", "full"], defaultSize: "full", revealsResults: false, unique: true },
   "driver-standings": { sizes: ["s", "m", "l"], defaultSize: "m", revealsResults: true, unique: true },
   "constructor-standings": { sizes: ["s", "m", "l"], defaultSize: "m", revealsResults: true, unique: true },
@@ -187,6 +191,7 @@ export const DEFAULT_HOME_LAYOUT: HomeLayout = Object.freeze({
     { id: "leader", type: "leader", size: "m" },
     { id: "last-race", type: "last-race", size: "s" },
     { id: "next-circuit", type: "next-circuit", size: "s" },
+    { id: "ghost-lap", type: "ghost-lap", size: "full" },
     { id: "real-world", type: "real-world", size: "full" },
     { id: "explore", type: "explore", size: "full" },
     { id: "tips", type: "tips", size: "full" },

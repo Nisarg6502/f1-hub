@@ -12,6 +12,9 @@
 
 /* === Fonts loaded in layout.tsx via next/font (Bricolage Grotesque + Hanken Grotesk) === */
 
+/* A phone on its side: wide enough for `sm`, far too short for its layouts. */
+@custom-variant short (@media (max-height: 520px));
+
 @theme inline {
   /* --- APEX Design Tokens (warm-orange glassmorphism) --- */
 
@@ -730,4 +733,17 @@ input::placeholder {
   color: var(--color-warm-200);
   vertical-align: top;
   line-height: 1.55;
+}
+
+/* Ghost Lap: the circuit draws itself while the 3D world loads. */
+@keyframes ghost-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+.ghost-draw {
+  stroke-dasharray: 1;
+  animation: ghost-draw 2.6s cubic-bezier(0.6, 0, 0.3, 1) infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ghost-draw { animation: none; }
 }

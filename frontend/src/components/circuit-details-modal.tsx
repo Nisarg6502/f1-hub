@@ -22,6 +22,8 @@ interface CircuitDetailsModalProps {
   onClose: () => void;
   /** Ergast circuitId, used to offer the 3D elevation view where one exists. */
   circuitId?: string | null;
+  /** This season's ghost lap at the circuit, if there is one. */
+  ghostHref?: string | null;
 }
 
 // Renders an Ergast-style gap in seconds as "0.088s" or "1:02.345" once past
@@ -40,6 +42,7 @@ export default function CircuitDetailsModal({
   isOpen,
   onClose,
   circuitId,
+  ghostHref = null,
 }: CircuitDetailsModalProps) {
   const [entered, setEntered] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -254,6 +257,24 @@ export default function CircuitDetailsModal({
                 </span>
               </span>
               <span className="material-symbols-outlined text-[20px] text-primary transition-transform duration-200 group-hover:translate-x-0.5">
+                arrow_forward
+              </span>
+            </Link>
+          )}
+
+          {ghostHref && (
+            <Link
+              href={ghostHref}
+              prefetch={false}
+              className="group flex items-center justify-between gap-3 mb-[22px] rounded-tile px-4 py-3.5 bg-veil/5 border border-white/10 transition-transform duration-150 active:scale-[0.98]"
+            >
+              <span>
+                <span className="block font-semibold text-[13px] text-warm-100">Drive the pole lap</span>
+                <span className="block font-medium text-[11px] text-warm-400 mt-0.5">
+                  Real qualifying laps as ghosts, and your time in the real order
+                </span>
+              </span>
+              <span className="material-symbols-outlined text-[20px] text-primary transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true">
                 arrow_forward
               </span>
             </Link>

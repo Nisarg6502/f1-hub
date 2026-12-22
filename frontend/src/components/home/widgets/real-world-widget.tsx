@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
-import { Kicker, type WidgetProps } from "../widget-kit";
+import { useRef } from "react";
+import { Kicker, useAmbientVideo, type WidgetProps } from "../widget-kit";
 
 /**
  * The home page's window onto the 3D circuit viewer's Real world view.
@@ -25,33 +25,11 @@ const CLIP = {
 
 const FEATURES = ["Satellite imagery", "True elevation", "Buildings & woodland"];
 
-/**
- * The clip itself. It plays only while on screen and not at all for a visitor
- * who prefers reduced motion or has asked to save data: they get the still
- * frame, which is the same picture, and `preload="none"` means the video file
- * is not fetched until it is actually going to play.
- */
+/** The clip itself. When it plays, and when it does not: `useAmbientVideo`. */
 function Clip({ preview }: { preview?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
 
-  useEffect(() => {
-    const video = ref.current;
-    if (!video || preview) return;
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
-      ?.saveData;
-    if (reduceMotion || saveData) return;
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) video.play().catch(() => {});
-        else video.pause();
-      },
-      { threshold: 0.35 },
-    );
-    observer.observe(video);
-    return () => observer.disconnect();
-  }, [preview]);
+  useAmbientVideo(ref, preview);
 
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-card bg-black/40">

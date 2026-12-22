@@ -19,6 +19,8 @@ import { usePathname } from "next/navigation";
  * is client-side.
  */
 const BARE_PREFIXES = ["/watch"];
+/** The Ghost Lap theatre is full-screen; its index at `/ghost` is an ordinary page. */
+const BARE_CHILDREN = ["/ghost/"];
 
 export default function AppShell({
   nav,
@@ -34,7 +36,7 @@ export default function AppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname() ?? "";
-  const bare = BARE_PREFIXES.some(
+  const bare = BARE_CHILDREN.some((prefix) => pathname.startsWith(prefix)) || BARE_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 

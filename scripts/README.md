@@ -447,6 +447,51 @@ Things that are non-obvious:
   lists both Esri tile services and the elevation bucket; a new tile source
   that is not added there fails silently as a blocked request.
 
+## Ghost laps (`build_ghost_laps.py`)
+
+Bakes a season's qualifying laps for `/ghost`. Run it on a laptop after a
+qualifying session, then commit what it writes:
+
+```bash
+./venv/Scripts/python.exe scripts/build_ghost_laps.py --year 2026 --only 24 --report
+cd frontend && npx vitest run src/lib/ghost     # drives a car round every circuit
+```
+
+It writes `frontend/public/ghost/<year>/<round>.json` (about 130 KB a round) and
+the index `frontend/src/lib/ghost/manifest.json`. Sources are our own backend's
+qualifying classification and OpenF1's `/laps`, `/location` and `/car_data`. Every
+response is cached in `.cache/ghostlap`, so a re-run is free;
+`GHOSTLAP_OFFLINE=1` refuses to touch the network at all.
+
+| step | module |
+|---|---|
+| fetch and cache, match each driver's classified time to a lap | `ghostlap/fetch.py` |
+| fit OpenF1's undocumented frame to our circuit, project cars onto it | `ghostlap/align.py` |
+| build or correct the road so that every car is on it | `ghostlap/road.py` |
+| fill the places where the feed froze | `ghostlap/repair.py` |
+| speed plus GPS to smooth motion, pinned to official sector times | `ghostlap/motion.py` |
+
+Things worth knowing before changing it:
+
+- **Read the report.** `on road` should be 100%, and the sector lines within a few
+  metres: they are found separately from each driver's official sector times, so
+  agreement means the timing is right. A round that fails a check is rejected, not
+  shipped.
+- **The feed freezes.** The car data can repeat one reading for seconds. Those
+  stretches are filled from another car at the same place and listed in the lap's
+  `filled`. If nobody can stand in, the lap is dropped.
+- **Our map is sometimes wrong**, by up to a road's width, and at Las Vegas by a
+  whole corner. The cars settle it: small errors shift the road, big ones are
+  redrawn from GPS (`redrawn` in the report).
+- **Suzuka crosses over itself**, so the nearest road to a car on the bridge can
+  be the one below. `project(expect=…)` uses distance driven to choose.
+- A circuit with no buildings in `public/tracks/scenery` can have its own set for
+  this page only: `build_track_scenery.py --only <id> --tracks <folder> --out
+  frontend/public/ghost/scenery`, then add the id to `MAPPED_HERE` in
+  `components/ghost/scenery.ts`.
+- The home page clip is a recording of the real thing:
+  `node frontend/scripts/record-ghost-lap.mjs`.
+
 ## Golden-set curation (CP69)
 
 `curate_goldens.py` mines LangSmith thumbs-down feedback (CP69's `POST
