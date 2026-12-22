@@ -6,7 +6,7 @@ import GhostTheatre from "@/components/ghost/ghost-theatre";
 import SpoilerShield from "@/components/spoiler-shield";
 import { formatLap } from "@/lib/ghost/lap";
 import { findRound } from "@/lib/ghost/manifest";
-import { getSpoilerContext } from "@/lib/spoilers-server";
+import { getGhostSpoilers } from "@/lib/ghost/spoilers";
 
 type Params = Promise<{ season: string; round: string }>;
 
@@ -17,7 +17,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   const { season, round } = await params;
   const entry = findRound(season, round);
   if (!entry) return {};
-  const hidden = (await getSpoilerContext(Number(season))).round(round);
+  const hidden = (await getGhostSpoilers(Number(season))).round(round);
   return {
     title: `${entry.raceName} ghost lap | APEX`,
     description: hidden
@@ -31,7 +31,7 @@ export default async function GhostRoundPage({ params }: { params: Params }) {
   const entry = findRound(season, round);
   if (!entry) notFound();
 
-  const hidden = (await getSpoilerContext(Number(season))).round(round);
+  const hidden = (await getGhostSpoilers(Number(season))).round(round);
   if (hidden) {
     return (
       <div className="mx-auto max-w-[900px] px-6 py-10">

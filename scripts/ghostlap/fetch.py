@@ -53,9 +53,14 @@ def _cache_path(url: str) -> Path:
     return CACHE_DIR / f"{digest}.json"
 
 
-def get_json(url: str, *, throttle: bool, retries: int = 7) -> Any:
+def get_json(url: str, *, throttle: bool, retries: int = 7, changes: bool = False) -> Any:
+    """Fetch, or read back what was fetched before.
+
+    `changes` marks the lists that grow through a season. Those are fetched
+    again each run, or next month's round would be looked up in this month's.
+    """
     path = _cache_path(url)
-    if path.exists():
+    if path.exists() and (OFFLINE or not changes):
         return json.loads(path.read_text(encoding="utf-8"))
     if OFFLINE:
         raise FetchError(f"not cached: {url}")
@@ -91,19 +96,19 @@ def get_json(url: str, *, throttle: bool, retries: int = 7) -> Any:
 
 
 def season_races(year: int) -> list[dict]:
-    data = get_json(f"{BACKEND}/races?year={year}", throttle=False)
+    data = get_json(f"{BACKEND}/races?year={year}", throttle=False, changes=True)
     return data["races"] if isinstance(data, dict) else data
 
 
 def qualifying(year: int, round_no: int) -> list[dict]:
     data = get_json(
-        f"{BACKEND}/qualifying_results?year={year}&round={round_no}", throttle=False
+        f"{BACKEND}/qualifying_results?year={year}&round={round_no}", throttle=False, changes=True
     )
     return data.get("results") or []
 
 
 def qualifying_sessions(year: int) -> list[dict]:
-    rows = get_json(f"{OPENF1}/sessions?year={year}&session_type=Qualifying", throttle=True)
+    rows = get_json(f"{OPENF1}/sessions?year={year}&session_type=Qualifying", throttle=True, changes=True)
     return [
         row
         for row in rows

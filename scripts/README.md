@@ -459,8 +459,8 @@ cd frontend && npx vitest run src/lib/ghost     # drives a car round every circu
 
 It writes `frontend/public/ghost/<year>/<round>.json` (about 130 KB a round) and
 the index `frontend/src/lib/ghost/manifest.json`. Sources are our own backend's
-qualifying classification and OpenF1's `/laps`, `/location` and `/car_data`. Every
-response is cached in `.cache/ghostlap`, so a re-run is free;
+qualifying classification and OpenF1's `/laps`, `/location` and `/car_data`. Laps
+and telemetry are cached in `.cache/ghostlap`, so a re-run is quick;
 `GHOSTLAP_OFFLINE=1` refuses to touch the network at all.
 
 | step | module |

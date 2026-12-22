@@ -176,6 +176,8 @@ export class GhostRuntime {
   private limits = 0;
   private wasOff = false;
   private wrongWay = 0;
+  /** Whether any help was on at any point of this lap, not just at the flag. */
+  private helped = false;
   private splits: number[] = [];
   private startProgress = 0;
   private events: DriveEvents | null = null;
@@ -331,6 +333,8 @@ export class GhostRuntime {
   /* ---------------- Theatre controls ---------------- */
 
   watch(options: { hero?: string; visible?: readonly string[]; from?: number } = {}) {
+    // A drive given up part-way leaves nothing to show but an earlier best.
+    if (this.car) this.you = this.state.best ? this.visitor(this.state.best) : null;
     this.car = null;
     const hero = options.hero ?? this.state.hero;
     this.set({
@@ -381,9 +385,13 @@ export class GhostRuntime {
 
   /* ---------------- Driving ---------------- */
 
+  private visitor(lap: GhostLap): Actor {
+    return this.actor("YOU", "YOU", "You", "", YOU_COLOR, lap);
+  }
+
   /** Bring back a lap driven on an earlier visit. */
   setBest(lap: GhostLap, assisted: boolean) {
-    this.you = this.actor("YOU", "YOU", "You", "", YOU_COLOR, lap);
+    this.you = this.visitor(lap);
     this.set({ best: lap, bestAssisted: assisted });
   }
 
@@ -403,7 +411,8 @@ export class GhostRuntime {
     const { best } = this.state;
     // While driving, `you` is the physics car; its player is only there so the
     // rest of the page always has one to read.
-    this.you = this.actor("YOU", "YOU", "You", "", YOU_COLOR, best ?? this.pole.player.lap);
+    this.you = this.visitor(best ?? this.pole.player.lap);
+    this.helped = false;
     this.recorder = new LapRecorder(this.payload.dt);
     this.splits = [];
     this.limits = 0;
@@ -476,6 +485,7 @@ export class GhostRuntime {
     const raw = this.input();
     const input = { ...raw };
     const { autoBrake, steerHelp } = this.state;
+    if (autoBrake || steerHelp) this.helped = true;
     if (steerHelp) {
       // Leans the wheel towards the racing line. The visitor's own steering
       // counts for more; letting go gets them round, wide and slow.
@@ -575,13 +585,13 @@ export class GhostRuntime {
     const lap = this.recorder!.finish(rounded, this.road.length, this.car!, sectors);
     const previous = this.state.best;
     const best = !previous || rounded < previous.seconds;
-    const assisted = this.state.autoBrake || this.state.steerHelp;
+    const assisted = this.helped;
     const official = this.pole.player.lap.sectors;
     if (sectors) {
       this.events?.split({ sector: 3, seconds: sectors[2], delta: official ? sectors[2] - official[2] : null });
     }
     // From here the lap you drove is a ghost like any other.
-    this.you = this.actor("YOU", "YOU", "You", "", YOU_COLOR, lap);
+    this.you = this.visitor(lap);
     this.t = rounded;
     this.car = null;
     this.set({

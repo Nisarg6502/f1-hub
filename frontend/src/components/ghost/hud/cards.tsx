@@ -8,7 +8,7 @@ import { formatLap } from "@/lib/ghost/lap";
 import { outlinePath, speedPaths } from "@/lib/ghost/speed-color";
 import type { GhostLap, GhostManifestEntry } from "@/lib/ghost/types";
 import type { GhostRuntime } from "../runtime";
-import { MainButton, QuietButton, Toggle, useGhost } from "./shared";
+import { MainButton, QuietButton, Toggle, useDismiss, useGhost } from "./shared";
 
 /** The circuit drawing itself while the 3D world is built. */
 export function Loading({ entry, status }: { entry: GhostManifestEntry; status: string }) {
@@ -163,6 +163,7 @@ export function DriveBriefing({ runtime, touch, onStart, onBack }: {
   runtime: GhostRuntime; touch: boolean; onStart: () => void; onBack: () => void;
 }) {
   const state = useGhost(runtime);
+  useDismiss(onBack);
   return (
     <div className="absolute inset-0 flex overflow-y-auto bg-[#0a0908]/60 p-4 short:p-2">
       <section role="dialog" aria-modal="true" aria-labelledby="ghost-briefing" className="anim-rise m-auto w-full max-w-[460px] rounded-panel bg-[#0f0d0b]/95 p-6 ring-1 ring-white/12 sm:p-8 short:max-w-[760px] short:p-5">
@@ -202,10 +203,14 @@ export function DriveBriefing({ runtime, touch, onStart, onBack }: {
   );
 }
 
+/** Whatever pauses the drive also carries on with it. */
+const PAUSE_KEYS = ["Escape", "KeyP"] as const;
+
 export function PauseCard({ runtime, onResume, onRestart, onLeave }: {
   runtime: GhostRuntime; onResume: () => void; onRestart: () => void; onLeave: () => void;
 }) {
   const state = useGhost(runtime);
+  useDismiss(onResume, PAUSE_KEYS);
   return (
     <div className="absolute inset-0 flex overflow-y-auto bg-[#0a0908]/70 p-4 short:p-2">
       <section role="dialog" aria-modal="true" aria-labelledby="ghost-paused" className="m-auto w-full max-w-[400px] rounded-panel bg-[#0f0d0b]/95 p-6 ring-1 ring-white/12 sm:p-8 short:max-w-[720px] short:p-5">

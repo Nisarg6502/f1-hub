@@ -28,6 +28,9 @@ export function Timeline({ runtime, className = "" }: { runtime: GhostRuntime; c
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hover, setHover] = useState<Hover | null>(null);
   const dragging = useRef(false);
+  /** Whole seconds into the lap, for the slider's value. */
+  const [second, setSecond] = useState(0);
+  const shown = useRef(0);
   const { length } = runtime.road;
 
   const cars = useMemo(
@@ -156,6 +159,11 @@ export function Timeline({ runtime, className = "" }: { runtime: GhostRuntime; c
   }, [cars, size, length, runtime]);
 
   useEachFrame(runtime, () => {
+    const now = Math.round(Math.min(runtime.hero.player.seconds, Math.max(0, runtime.t)));
+    if (now !== shown.current) {
+      shown.current = now;
+      setSecond(now);
+    }
     if (!cursor.current) return;
     const s = Math.min(length, Math.max(0, runtime.hero.sample.s));
     cursor.current.style.transform = `translateX(${((s / length) * size.width).toFixed(1)}px)`;
@@ -176,8 +184,8 @@ export function Timeline({ runtime, className = "" }: { runtime: GhostRuntime; c
       aria-label="Position in the lap"
       aria-valuemin={0}
       aria-valuemax={Math.round(hero.player.seconds)}
-      aria-valuenow={Math.round(Math.min(hero.player.seconds, Math.max(0, hover ? hero.player.timeAt(hover.s) : 0)))}
-      aria-valuetext="Use the left and right arrow keys to move through the lap"
+      aria-valuenow={second}
+      aria-valuetext={`${second} of ${Math.round(hero.player.seconds)} seconds`}
       className={`relative cursor-ew-resize touch-none select-none rounded-chip outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-flame-light ${className}`}
       onKeyDown={(event) => {
         const step = event.shiftKey ? 5 : 1;

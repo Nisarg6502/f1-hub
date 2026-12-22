@@ -152,7 +152,7 @@ export function coerceSize(type: WidgetType, size: unknown): WidgetSize {
 
 /* -------------------------------- layout -------------------------------- */
 
-export const HOME_LAYOUT_VERSION = 1;
+export const HOME_LAYOUT_VERSION = 2;
 
 export interface HomeLayoutItem {
   /** Stable across moves and resizes — it is the React key and the dnd-kit
@@ -219,17 +219,32 @@ const MAX_ITEMS = WIDGET_TYPES.length * 2;
 
 /* ------------------------------ migration ------------------------------ */
 
+/** The default as version 1 had it, before the ghost lap widget. */
+const V1_DEFAULT = [
+  "countdown:full", "catch-up:full", "race-week:full", "leader:m", "last-race:s",
+  "next-circuit:s", "real-world:full", "explore:full", "tips:full",
+].join();
+
 /**
- * Step functions from version N to N+1, applied in order. Empty today because
- * there has only ever been version 1 — the shape exists so the first schema
- * change is a one-line addition here and not a fork in `parseHomeLayout`.
+ * Step functions from version N to N+1, applied in order.
+ *
+ * 1 to 2: an account can hold a written-out copy of the default ("Reset to
+ * default" uploads one), and that visitor should get the new default. The
+ * version is what tells them apart from someone on version 2 who removed the
+ * ghost lap widget on purpose and is left with the very same list.
  *
  * Each step takes the raw parsed value of version N and returns the raw value
  * of version N+1; validation runs once, on the final result, so a migration
  * never has to be defensive about fields it does not touch.
  */
 export type LayoutMigration = (data: Record<string, unknown>) => Record<string, unknown>;
-export const HOME_LAYOUT_MIGRATIONS: Readonly<Record<number, LayoutMigration>> = {};
+export const HOME_LAYOUT_MIGRATIONS: Readonly<Record<number, LayoutMigration>> = {
+  1: (data) => {
+    const items = Array.isArray(data.items) ? data.items : [];
+    const untouched = items.map((item) => `${item?.type}:${item?.size}`).join() === V1_DEFAULT;
+    return { ...data, version: 2, items: untouched ? DEFAULT_HOME_LAYOUT.items : data.items };
+  },
+};
 
 function migrate(
   data: Record<string, unknown>,

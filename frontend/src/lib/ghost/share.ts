@@ -64,8 +64,14 @@ function toBytes(text: string): Uint8Array | null {
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
-/** `lap` as text. `player` plays it; `pole` is the lap it is measured against. */
-export function encodeGhost(tag: GhostTag, player: LapPlayer, pole: LapPlayer): string {
+/**
+ * `lap` as text. `player` plays it; `pole` is the lap it is measured against.
+ *
+ * Null for a lap so slow that its distance from pole does not fit, which takes
+ * two minutes parked on the grass. Better no link than one that lies.
+ */
+export function encodeGhost(tag: GhostTag, player: LapPlayer, pole: LapPlayer): string | null {
+  if (!(tag.seconds < MAX_SECONDS)) return null;
   const points = Math.floor(player.length / STEP_M);
   const bytes = new Uint8Array(HEADER + points * 3 + 1);
   const view = new DataView(bytes.buffer);
@@ -79,7 +85,9 @@ export function encodeGhost(tag: GhostTag, player: LapPlayer, pole: LapPlayer): 
   for (let k = 0; k < points; k += 1) {
     const s = (k + 1) * STEP_M;
     const t = player.timeAt(s);
-    view.setInt16(HEADER + k * 3, clamp(Math.round((t - pole.timeAt(s)) / DELTA_UNIT), -32768, 32767));
+    const delta = Math.round((t - pole.timeAt(s)) / DELTA_UNIT);
+    if (Math.abs(delta) > 32767) return null;
+    view.setInt16(HEADER + k * 3, delta);
     view.setInt8(HEADER + k * 3 + 2, clamp(Math.round(player.lateralAt(t) / LATERAL_UNIT), -127, 127));
   }
   bytes[bytes.length - 1] = checksum(bytes);

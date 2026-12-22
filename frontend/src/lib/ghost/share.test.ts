@@ -29,7 +29,7 @@ function setUp(name: string) {
 describe("a lap in a link", () => {
   it.each(rounds)("survives the trip: %s", (name) => {
     const { payload, context, slowest, tag } = setUp(name);
-    const text = encodeGhost(tag, slowest, context.pole);
+    const text = encodeGhost(tag, slowest, context.pole)!;
     expect(text.length).toBeLessThan(1500);
     expect(text).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(peekGhost(text)).toEqual(tag);
@@ -60,7 +60,7 @@ describe("a lap in a link", () => {
 
   it("refuses damaged, foreign and made-up links", () => {
     const { context, slowest, tag } = setUp(rounds[0]);
-    const text = encodeGhost(tag, slowest, context.pole);
+    const text = encodeGhost(tag, slowest, context.pole)!;
     expect(decodeGhost(text, { ...context, round: context.round + 1 })).toBeNull();
     expect(decodeGhost(text.slice(0, -8), context)).toBeNull();
     const middle = Math.floor(text.length / 2);
@@ -92,7 +92,7 @@ describe("personal bests", () => {
   it("keeps one lap per circuit", () => {
     const store = memory();
     const { context, slowest, tag } = setUp(rounds[0]);
-    const text = encodeGhost(tag, slowest, context.pole);
+    const text = encodeGhost(tag, slowest, context.pole)!;
     expect(loadBest(tag.season, tag.round, store)).toBeNull();
     expect(saveBest(tag.season, tag.round, text, store)).toBe(true);
     expect(loadBest(tag.season, tag.round, store)).toBe(text);

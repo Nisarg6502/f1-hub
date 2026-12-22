@@ -7,7 +7,7 @@ import { LiveTrace, SeasonWall, SpeedKey, StoryLink, type WallEntry } from "@/co
 import { SpoilerBanner } from "@/components/spoiler-shield";
 import { formatLap } from "@/lib/ghost/lap";
 import { ghostRounds, GHOST_SEASONS } from "@/lib/ghost/manifest";
-import { getSpoilerContext } from "@/lib/spoilers-server";
+import { getGhostSpoilers } from "@/lib/ghost/spoilers";
 
 export const metadata: Metadata = {
   title: "Ghost laps | APEX",
@@ -22,7 +22,7 @@ export default async function GhostIndexPage() {
   const [season] = GHOST_SEASONS;
   if (!season) notFound();
   const rounds = ghostRounds(season);
-  const spoilers = await getSpoilerContext(season);
+  const spoilers = await getGhostSpoilers(season);
   const entries: WallEntry[] = rounds.map((entry) => ({
     round: entry.round,
     raceName: entry.raceName,

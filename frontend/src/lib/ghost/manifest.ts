@@ -9,7 +9,8 @@ const manifest = data as unknown as GhostManifest;
 export const GHOST_SEASONS: number[] = Object.keys(manifest.seasons).map(Number).sort((a, b) => b - a);
 
 export function ghostRounds(season: number | string): GhostManifestEntry[] {
-  return manifest.seasons[String(season)] ?? [];
+  // `season` comes from the address bar, where "constructor" is as good a guess as any.
+  return Object.hasOwn(manifest.seasons, String(season)) ? manifest.seasons[String(season)] : [];
 }
 
 export function findRound(season: number | string, round: number | string): GhostManifestEntry | null {

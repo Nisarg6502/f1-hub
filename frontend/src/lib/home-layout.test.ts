@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HOME_LAYOUT,
   HOME_LAYOUT_KEY,
+  HOME_LAYOUT_MIGRATIONS,
   HOME_LAYOUT_VERSION,
   WIDGET_CATALOGUE,
   WIDGET_TYPES,
@@ -322,7 +323,7 @@ describe("parseHomeLayout", () => {
 
   describe("versions", () => {
     it("refuses data from a newer version rather than guessing", () => {
-      expect(parseHomeLayout(stored([{ id: "a", type: "leader", size: "s" }], 2))).toBe(
+      expect(parseHomeLayout(stored([{ id: "a", type: "leader", size: "s" }], HOME_LAYOUT_VERSION + 1))).toBe(
         DEFAULT_HOME_LAYOUT
       );
     });
@@ -340,6 +341,7 @@ describe("parseHomeLayout", () => {
     it("walks an older version through the migration chain", () => {
       // A hypothetical v0 that stored `widgets: [[type, size]]` tuples.
       const migrations: Record<number, LayoutMigration> = {
+        ...HOME_LAYOUT_MIGRATIONS,
         0: (data) => ({
           version: 1,
           items: (data.widgets as [string, string][]).map(([type, size]) => ({
@@ -353,6 +355,18 @@ describe("parseHomeLayout", () => {
       expect(parseHomeLayout(raw, migrations).items).toEqual([
         { id: "leader", type: "leader", size: "s" },
       ]);
+    });
+
+    it("moves a written-out version 1 default to the new default, and nothing else", () => {
+      const old = DEFAULT_HOME_LAYOUT.items.filter((item) => item.type !== "ghost-lap");
+      expect(parseHomeLayout(stored(old, 1))).toBe(DEFAULT_HOME_LAYOUT);
+      const custom = old.filter((item) => item.type !== "tips");
+      expect(parseHomeLayout(stored(custom, 1)).items).toEqual(custom);
+    });
+
+    it("leaves the ghost lap widget removed for someone who removed it", () => {
+      const without = removeWidget(DEFAULT_HOME_LAYOUT, "ghost-lap");
+      expect(parseHomeLayout(serialiseHomeLayout(without))).toEqual(without);
     });
   });
 });

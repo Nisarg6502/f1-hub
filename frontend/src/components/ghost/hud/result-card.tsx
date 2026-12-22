@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Check, Eye, RotateCcw, Send } from "lucide-react";
 
 import { track } from "@/lib/analytics";
@@ -47,15 +47,22 @@ export function ResultCard({ runtime, result, onAgain }: { runtime: GhostRuntime
   const official = runtime.pole.player.lap.sectors;
   const guest = state.target === GUEST_ID ? runtime.target : null;
 
+  const codeFor = useMemo(() => {
+    const player = new LapPlayer(result.lap, payload.dt, payload.track.length_m, payload.gearRatios);
+    return (letters: string) =>
+      encodeGhost(
+        { season: payload.season, round: payload.round, seconds: result.seconds, assisted: result.assisted, initials: letters },
+        player,
+        runtime.pole.player,
+      );
+  }, [payload, result, runtime]);
+  const sendable = useMemo(() => codeFor(DEFAULT_INITIALS) !== null, [codeFor]);
+
   const send = async () => {
     const letters = cleanInitials(initials) ?? DEFAULT_INITIALS;
     if (cleanInitials(initials)) saveInitials(letters);
-    const player = new LapPlayer(result.lap, payload.dt, payload.track.length_m, payload.gearRatios);
-    const code = encodeGhost(
-      { season: payload.season, round: payload.round, seconds: result.seconds, assisted: result.assisted, initials: letters },
-      player,
-      runtime.pole.player,
-    );
+    const code = codeFor(letters);
+    if (code === null) return;
     const url = `${window.location.origin}/ghost/${payload.season}/${payload.round}#g=${code}`;
     const text = `I did ${formatLap(result.seconds)} at ${payload.circuitName}, ${ordinal(result.grid.position)} on the ${payload.season} grid. Race my ghost.`;
     track("ghost_share", { round: payload.round, position: result.grid.position });
@@ -143,23 +150,25 @@ export function ResultCard({ runtime, result, onAgain }: { runtime: GhostRuntime
         >
           <Eye size={18} />Watch it back
         </QuietButton>
-        <div className="col-span-2 flex gap-2.5">
-          <label className="flex min-h-12 w-[108px] items-center rounded-control bg-white/10 px-3 ring-1 ring-white/12 focus-within:ring-2 focus-within:ring-flame-light">
-            <span className="sr-only">Your initials, three letters</span>
-            <input
-              value={initials}
-              onChange={(event) => setInitials(event.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3))}
-              placeholder="ABC"
-              autoComplete="off"
-              spellCheck={false}
-              className="w-full bg-transparent text-center font-headline text-lg font-bold tracking-[0.14em] text-warm-100 outline-none placeholder:text-warm-500"
-            />
-          </label>
-          <QuietButton className="flex-1" onClick={send}>
-            {sent === "copied" || sent === "shared" ? <Check size={18} /> : <Send size={18} />}
-            {sent === "copied" ? "Link copied" : sent === "shared" ? "Sent" : "Send your ghost"}
-          </QuietButton>
-        </div>
+        {sendable && (
+          <div className="col-span-2 flex gap-2.5">
+            <label className="flex min-h-12 w-[108px] items-center rounded-control bg-white/10 px-3 ring-1 ring-white/12 focus-within:ring-2 focus-within:ring-flame-light">
+              <span className="sr-only">Your initials, three letters</span>
+              <input
+                value={initials}
+                onChange={(event) => setInitials(event.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3))}
+                placeholder="ABC"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full bg-transparent text-center font-headline text-lg font-bold tracking-[0.14em] text-warm-100 outline-none placeholder:text-warm-500"
+              />
+            </label>
+            <QuietButton className="flex-1" onClick={send}>
+              {sent === "copied" || sent === "shared" ? <Check size={18} /> : <Send size={18} />}
+              {sent === "copied" ? "Link copied" : sent === "shared" ? "Sent" : "Send your ghost"}
+            </QuietButton>
+          </div>
+        )}
       </div>
       {link && (
         <input
@@ -173,7 +182,9 @@ export function ResultCard({ runtime, result, onAgain }: { runtime: GhostRuntime
       )}
       <p className="mt-3 text-[13px] leading-relaxed text-warm-300" aria-live="polite">
         {link ? "Copy this link and send it. " : ""}
-        Whoever opens the link races this exact lap. It is stored in the link itself, not on our servers.
+        {sendable
+          ? "Whoever opens the link races this exact lap. It is stored in the link itself, not on our servers."
+          : "This lap is too far off pole to save or send. You can still watch it back."}
       </p>
     </section>
   );

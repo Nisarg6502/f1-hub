@@ -94,16 +94,26 @@ export class DriveControls {
     return 0;
   }
 
-  private pad(): DriveInput | null {
+  private gamepad(): Gamepad | null {
     const pads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : [];
-    const pad = Array.from(pads).find((entry) => entry?.connected);
-    if (!pad) return null;
+    return Array.from(pads).find((entry) => entry?.connected) ?? null;
+  }
+
+  /** Look for pad buttons that do something once, like pause. Call every frame. */
+  poll() {
+    const pad = this.gamepad();
     for (const [button, action] of PAD_ACTIONS) {
-      const on = pad.buttons[button]?.pressed ?? false;
-      if (on && !this.padHeld.has(button)) this.onAction?.(action);
+      const on = pad?.buttons[button]?.pressed ?? false;
+      const fresh = on && !this.padHeld.has(button);
       if (on) this.padHeld.add(button);
       else this.padHeld.delete(button);
+      if (fresh) this.onAction?.(action);
     }
+  }
+
+  private pad(): DriveInput | null {
+    const pad = this.gamepad();
+    if (!pad) return null;
     const dpad = (pad.buttons[15]?.pressed ? 1 : 0) - (pad.buttons[14]?.pressed ? 1 : 0);
     const steer = dpad || shapeStick(pad.axes[0] ?? 0);
     const throttle = Math.max(pad.buttons[7]?.value ?? 0, pad.buttons[0]?.pressed ? 1 : 0);

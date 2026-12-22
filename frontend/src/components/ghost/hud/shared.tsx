@@ -17,6 +17,24 @@ export function useEachFrame(runtime: GhostRuntime, draw: (dt: number) => void) 
   useEffect(() => runtime.onFrame((dt) => latest.current(dt)), [runtime]);
 }
 
+/** The way out of a dialog, wherever the focus happens to be. */
+export function useDismiss(close: () => void, codes: readonly string[] = ["Escape"]) {
+  const latest = useRef({ close, codes });
+  useEffect(() => {
+    latest.current = { close, codes };
+  });
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      // Still held down from whatever opened it.
+      if (event.repeat || !latest.current.codes.includes(event.code)) return;
+      event.preventDefault();
+      latest.current.close();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, []);
+}
+
 /** Only touch the DOM when the text really changed. */
 export function write(node: HTMLElement | null, text: string) {
   if (node && node.textContent !== text) node.textContent = text;

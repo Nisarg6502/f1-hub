@@ -79,6 +79,18 @@ export default function GhostTheatre({ season, entry }: { season: number; entry:
     return () => stop.abort();
   }, [webgl, season, round, attempt]);
 
+  // A friend's link opened over the same round changes nothing but the hash.
+  useEffect(() => {
+    const opened = () => {
+      if (!new URLSearchParams(window.location.hash.slice(1)).has("g")) return;
+      setLoaded(null);
+      setFailed(false);
+      setAttempt((n) => n + 1);
+    };
+    window.addEventListener("hashchange", opened);
+    return () => window.removeEventListener("hashchange", opened);
+  }, []);
+
   let content;
   if (webgl === false) {
     content = (
@@ -132,15 +144,12 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
     saved.current = best;
     const { payload } = runtime;
     const player = new LapPlayer(best, payload.dt, payload.track.length_m, payload.gearRatios);
-    saveBest(
-      payload.season,
-      payload.round,
-      encodeGhost(
-        { season: payload.season, round: payload.round, seconds: best.seconds, assisted: bestAssisted, initials: DEFAULT_INITIALS },
-        player,
-        runtime.pole.player,
-      ),
+    const code = encodeGhost(
+      { season: payload.season, round: payload.round, seconds: best.seconds, assisted: bestAssisted, initials: DEFAULT_INITIALS },
+      player,
+      runtime.pole.player,
     );
+    if (code !== null) saveBest(payload.season, payload.round, code);
   }, [state, runtime]);
 
   useEffect(() => {
@@ -175,6 +184,28 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
   }, [runtime]);
 
   const driving = state.mode === "countdown" || state.mode === "drive";
+  // Every frame, not every step of the car: a pad has to be able to unpause.
+  useEachFrame(runtime, () => {
+    if (driving) controls.poll();
+  });
+
+  // Behind a dialog nothing can be reached; once it closes, the keyboard goes
+  // back where it was, or to the controls if that button has gone.
+  const stage = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
+  const covered = briefing || (driving && !state.playing);
+  const brief = () => {
+    opener.current = document.activeElement;
+    setBriefing(true);
+  };
+  useEffect(() => {
+    if (covered || driving || document.activeElement !== document.body) return;
+    const back = opener.current;
+    opener.current = null;
+    if (back instanceof HTMLElement && back !== document.body && back.isConnected) back.focus({ preventScroll: true });
+    else if (state.mode !== "intro") stage.current?.focus({ preventScroll: true });
+  }, [covered, driving, state.mode]);
+
   useEffect(() => {
     if (!driving) return;
     const letGo = runtime.takeWheel(controls.read);
@@ -210,29 +241,31 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
 
   return (
     <>
-      <div
-        className={`absolute inset-0 transition-opacity duration-1000 ${ready ? "opacity-100" : "opacity-0"}`}
-        role="img"
-        aria-label={`3D view of ${entry.circuitName} at night, with qualifying laps being replayed`}
-      >
-        <GhostCanvas
-          runtime={runtime}
-          scenery={scenery}
-          quality={touch ? "low" : "high"}
-          reducedMotion={reducedMotion}
-          onReady={onReady}
-        />
+      <div ref={stage} tabIndex={-1} inert={covered} className="absolute inset-0 outline-none">
+        <div
+          className={`absolute inset-0 transition-opacity duration-1000 ${ready ? "opacity-100" : "opacity-0"}`}
+          role="img"
+          aria-label={`3D view of ${entry.circuitName} at night, with qualifying laps being replayed`}
+        >
+          <GhostCanvas
+            runtime={runtime}
+            scenery={scenery}
+            quality={touch ? "low" : "high"}
+            reducedMotion={reducedMotion}
+            onReady={onReady}
+          />
+        </div>
+        {!ready && <Loading entry={entry} status="Building the circuit" />}
+        {ready && state.mode === "intro" && (
+          <TitleCard runtime={runtime} entry={entry} muted={muted} onMute={() => setMuted(!muted)} onWatch={() => { audio.setMuted(muted); watch(); }} onDrive={() => { audio.setMuted(muted); brief(); }} />
+        )}
+        {state.mode === "watch" && !clean && (
+          <WatchHud runtime={runtime} muted={muted} onMute={mute} onDrive={() => { runtime.set({ playing: false }); brief(); }} />
+        )}
+        {driving && (
+          <DriveHud runtime={runtime} controls={controls} audio={audio} touch={touch} onPause={pause} />
+        )}
       </div>
-      {!ready && <Loading entry={entry} status="Building the circuit" />}
-      {ready && state.mode === "intro" && (
-        <TitleCard runtime={runtime} entry={entry} muted={muted} onMute={() => setMuted(!muted)} onWatch={() => { audio.setMuted(muted); watch(); }} onDrive={() => { audio.setMuted(muted); setBriefing(true); }} />
-      )}
-      {state.mode === "watch" && !clean && (
-        <WatchHud runtime={runtime} muted={muted} onMute={mute} onDrive={() => { runtime.set({ playing: false }); setBriefing(true); }} />
-      )}
-      {driving && (
-        <DriveHud runtime={runtime} controls={controls} audio={audio} touch={touch} onPause={pause} />
-      )}
       {driving && !state.playing && (
         <PauseCard runtime={runtime} onResume={() => runtime.set({ playing: true })} onRestart={drive} onLeave={leave} />
       )}
