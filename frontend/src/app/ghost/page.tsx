@@ -127,8 +127,9 @@ export default async function GhostIndexPage() {
           reading is only ever on or off, so that is all we show.
         </p>
         <p className="mt-3">
-          Now and then the feed freezes for a few seconds. Where it does, another car&rsquo;s data from the same stretch of road
-          stands in, stretched to fit. The circuits use surveyed height and layout, except Sepang, where the road itself is
+          Now and then the feed freezes, usually for a second or two, though at Suzuka it lost 29 seconds of the pole lap. Where
+          it does, another car&rsquo;s data from the same stretch of road stands in, stretched to fit, and that round&rsquo;s
+          opening screen says so. The circuits use surveyed height and layout, except Sepang, where the road itself is
           rebuilt from the cars that drove it and its width is an estimate. Buildings and
           woodland are mapped by{" "}
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" className="text-flame-light underline decoration-flame-light/40 underline-offset-4 hover:decoration-flame-light">

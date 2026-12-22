@@ -6,7 +6,7 @@ import { ArrowLeft, Play, Volume2, VolumeX } from "lucide-react";
 
 import { formatLap } from "@/lib/ghost/lap";
 import { outlinePath, speedPaths } from "@/lib/ghost/speed-color";
-import type { GhostManifestEntry } from "@/lib/ghost/types";
+import type { GhostLap, GhostManifestEntry } from "@/lib/ghost/types";
 import type { GhostRuntime } from "../runtime";
 import { MainButton, QuietButton, Toggle, useGhost } from "./shared";
 
@@ -63,6 +63,27 @@ export function Unavailable({ entry, title, children, onRetry }: {
   );
 }
 
+/**
+ * Where the cars' positions come from. Some laps have stretches F1's feed never
+ * recorded, 29 seconds of pole at Suzuka among them, and those are not the car's own.
+ */
+function Provenance({ laps }: { laps: readonly GhostLap[] }) {
+  const froze = laps
+    .map((lap) => ({ family: lap.family, seconds: Math.round(lap.filled.reduce((sum, [from, to]) => sum + to - from, 0)) }))
+    .filter((lap) => lap.seconds >= 1)
+    .sort((a, b) => b.seconds - a.seconds);
+  if (froze.length === 0) return <>Every car is where its own GPS and telemetry put it.</>;
+  const [most, ...others] = froze;
+  return (
+    <>
+      Cars are where their own GPS and telemetry put them, except where F1&rsquo;s feed froze:{" "}
+      {most.seconds} {most.seconds === 1 ? "second" : "seconds"} of {most.family}&rsquo;s lap
+      {others.length > 0 && <> and shorter stretches of {others.length === 1 ? `${others[0].family}\u2019s` : `${others.length} others`}</>}{" "}
+      {most.seconds === 1 && others.length === 0 ? "is" : "are"} estimated from rivals at the same place.
+    </>
+  );
+}
+
 export function TitleCard({
   runtime, entry, muted, onMute, onWatch, onDrive,
 }: {
@@ -80,15 +101,15 @@ export function TitleCard({
     <div className="absolute inset-0 flex items-end bg-gradient-to-t from-[#0a0908]/92 via-[#0a0908]/35 to-[#0a0908]/25">
       <Link
         href="/ghost"
-        className="absolute left-4 top-[max(14px,env(safe-area-inset-top))] inline-flex h-11 items-center gap-2 rounded-full bg-[#0a0908]/72 pl-3 pr-4 font-semibold text-warm-100 ring-1 ring-white/10 outline-none hover:bg-white/14 focus-visible:outline-2 focus-visible:outline-flame-light sm:left-8 sm:top-8"
+        className="absolute left-4 top-[max(14px,env(safe-area-inset-top))] inline-flex h-11 items-center gap-2 rounded-full bg-[#0a0908]/72 pl-3 pr-4 font-semibold text-warm-100 ring-1 ring-white/10 outline-none hover:bg-white/14 focus-visible:outline-2 focus-visible:outline-flame-light sm:left-8 sm:top-8 short:top-3"
       >
         <ArrowLeft size={18} />All laps
       </Link>
-      <div className="w-full max-w-[860px] px-5 pb-[max(28px,env(safe-area-inset-bottom))] sm:px-10 sm:pb-12">
-        <h1 className="anim-rise font-headline text-[clamp(42px,7vw,96px)] font-extrabold leading-[0.9] tracking-[-0.035em] text-warm-100 [text-wrap:balance]">
+      <div className="w-full max-w-[860px] px-5 pb-[max(28px,env(safe-area-inset-bottom))] sm:px-10 sm:pb-12 short:pb-5">
+        <h1 className="anim-rise font-headline text-[clamp(42px,7vw,96px)] font-extrabold leading-[0.9] tracking-[-0.035em] text-warm-100 [text-wrap:balance] short:text-[46px]">
           {entry.raceName}
         </h1>
-        <p className="mt-5 max-w-[54ch] text-[17px] leading-relaxed text-warm-200 sm:text-lg">
+        <p className="mt-5 max-w-[54ch] text-[17px] leading-relaxed text-warm-200 sm:text-lg short:mt-3 short:max-w-[76ch] short:text-base">
           {guest ? (
             <>
               <strong className="text-warm-100">{guest.label} sent you a lap: {formatLap(guest.player.seconds)}.</strong>{" "}
@@ -97,11 +118,11 @@ export function TitleCard({
           ) : (
             <>
               {pole.given} {pole.family}&rsquo;s pole lap, <span className="tabular-nums text-warm-100">{formatLap(pole.seconds)}</span>,
-              with the rest of qualifying on the road beside it. Every car is where its own GPS and telemetry put it.
+              with the rest of qualifying on the road beside it. <Provenance laps={runtime.payload.laps} />
             </>
           )}
         </p>
-        <div className="mt-7 flex flex-wrap items-center gap-3">
+        <div className="mt-7 flex flex-wrap items-center gap-3 short:mt-4">
           {guest ? (
             <>
               <MainButton onClick={onDrive}>Race {guest.label}</MainButton>
@@ -143,22 +164,22 @@ export function DriveBriefing({ runtime, touch, onStart, onBack }: {
 }) {
   const state = useGhost(runtime);
   return (
-    <div className="absolute inset-0 flex overflow-y-auto bg-[#0a0908]/60 p-4">
-      <section role="dialog" aria-modal="true" aria-labelledby="ghost-briefing" className="anim-rise m-auto w-full max-w-[460px] rounded-panel bg-[#0f0d0b]/95 p-6 ring-1 ring-white/12 sm:p-8">
-        <h2 id="ghost-briefing" className="font-headline text-3xl font-bold leading-tight text-warm-100">
+    <div className="absolute inset-0 flex overflow-y-auto bg-[#0a0908]/60 p-4 short:p-2">
+      <section role="dialog" aria-modal="true" aria-labelledby="ghost-briefing" className="anim-rise m-auto w-full max-w-[460px] rounded-panel bg-[#0f0d0b]/95 p-6 ring-1 ring-white/12 sm:p-8 short:max-w-[760px] short:p-5">
+        <h2 id="ghost-briefing" className="font-headline text-3xl font-bold leading-tight text-warm-100 short:text-2xl">
           One flying lap against {state.target === runtime.pole.id ? runtime.pole.player.lap.family : runtime.target.label}
         </h2>
-        <p className="mt-3 text-warm-200">
+        <p className="mt-3 text-warm-200 short:mt-1.5 short:text-[15px]">
           You both cross the line together when the lights go out. Afterwards your time goes into the real qualifying order.
         </p>
-        <div className="mt-5 text-[15px] leading-8 text-warm-200">
+        <div className="mt-5 text-[15px] leading-8 text-warm-200 short:mt-1">
           {touch ? (
             <>Drag anywhere on the left to steer. The throttle is automatic, and the brake is on the right.</>
           ) : (
             <><Key>←</Key> <Key>→</Key> steer, <Key>↑</Key> throttle, <Key>↓</Key> brake. <Key>R</Key> if you get lost. A gamepad works too.</>
           )}
         </div>
-        <div className="mt-5 grid gap-2">
+        <div className="mt-5 grid gap-2 short:mt-2 short:grid-cols-2">
           <Toggle
             label="Brake for me"
             hint="Slows in time for every corner. Braking later than it does is how you find time."
@@ -172,7 +193,7 @@ export function DriveBriefing({ runtime, touch, onStart, onBack }: {
             onChange={(steerHelp) => runtime.set({ steerHelp })}
           />
         </div>
-        <div className="mt-6 flex gap-3">
+        <div className="mt-6 flex gap-3 short:mt-3">
           <MainButton autoFocus className="flex-1" onClick={onStart}>Start</MainButton>
           <QuietButton onClick={onBack}>Back</QuietButton>
         </div>
@@ -186,14 +207,14 @@ export function PauseCard({ runtime, onResume, onRestart, onLeave }: {
 }) {
   const state = useGhost(runtime);
   return (
-    <div className="absolute inset-0 flex overflow-y-auto bg-[#0a0908]/70 p-4">
-      <section role="dialog" aria-modal="true" aria-labelledby="ghost-paused" className="m-auto w-full max-w-[400px] rounded-panel bg-[#0f0d0b]/95 p-6 ring-1 ring-white/12 sm:p-8">
+    <div className="absolute inset-0 flex overflow-y-auto bg-[#0a0908]/70 p-4 short:p-2">
+      <section role="dialog" aria-modal="true" aria-labelledby="ghost-paused" className="m-auto w-full max-w-[400px] rounded-panel bg-[#0f0d0b]/95 p-6 ring-1 ring-white/12 sm:p-8 short:max-w-[720px] short:p-5">
         <h2 id="ghost-paused" className="font-headline text-3xl font-bold text-warm-100">Paused</h2>
-        <div className="mt-5 grid gap-2">
+        <div className="mt-5 grid gap-2 short:mt-3 short:grid-cols-2">
           <Toggle label="Brake for me" hint="Slows in time for every corner." checked={state.autoBrake} onChange={(autoBrake) => runtime.set({ autoBrake })} />
           <Toggle label="Help me steer" hint="Leans towards the racing line." checked={state.steerHelp} onChange={(steerHelp) => runtime.set({ steerHelp })} />
         </div>
-        <div className="mt-5 grid gap-2.5">
+        <div className="mt-5 grid gap-2.5 short:mt-3 short:grid-cols-3">
           <MainButton autoFocus onClick={onResume}>Carry on</MainButton>
           <QuietButton onClick={onRestart}>Start the lap again</QuietButton>
           <QuietButton onClick={onLeave}>Stop driving</QuietButton>
