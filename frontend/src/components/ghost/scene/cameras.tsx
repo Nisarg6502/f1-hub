@@ -96,6 +96,9 @@ export default function CameraRig({
       if (runtime.state.mode === "intro" && reducedMotion) choice = "map";
       else choice = PATTERN[station % PATTERN.length];
     }
+    // Winding through the lap, the TV cuts would strobe: follow from above.
+    const rushing = runtime.rushing && (runtime.state.camera === "director" || choice === "heli");
+    if (rushing) choice = "heli";
     // Where no trackside position has a clean view, go up and look down instead.
     if (choice === "trackside" && !tv) choice = "heli";
     const onRails = choice === "trackside";
@@ -106,7 +109,7 @@ export default function CameraRig({
 
     // The car's heading, eased: the lag is what makes a corner feel like one.
     const f = r.forward;
-    const ease = cut ? 1 : damp(choice === "chase" || choice === "low" ? 6.5 : 14, dt);
+    const ease = cut ? 1 : rushing ? 0 : damp(choice === "chase" || choice === "low" ? 6.5 : 14, dt);
     f.x += (frame.fx - f.x) * ease;
     f.y += (frame.fy - f.y) * ease * 0.6;
     f.z += (frame.fz - f.z) * ease;
@@ -189,7 +192,7 @@ export default function CameraRig({
     }
 
     const free = choice === "map";
-    const keep = cut ? 1 : damp(free ? 4 : onRails ? 9 : 60, dt);
+    const keep = cut || rushing ? 1 : damp(free ? 4 : onRails ? 9 : 60, dt);
     if (cut || onRails) r.eye.copy(eye);
     else r.eye.lerp(eye, choice === "chase" || choice === "low" || choice === "onboard" ? 1 : keep);
     r.target.lerp(target, cut ? 1 : choice === "chase" || choice === "low" || choice === "onboard" ? 1 : keep);

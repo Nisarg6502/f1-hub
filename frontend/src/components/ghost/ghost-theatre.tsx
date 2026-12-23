@@ -227,8 +227,8 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const on = event.target instanceof HTMLElement ? event.target.closest("button, a, input") : null;
       if (event.code === "Space" && !on) runtime.togglePlay();
-      else if (event.code === "ArrowLeft") runtime.seek(runtime.t - 1);
-      else if (event.code === "ArrowRight") runtime.seek(runtime.t + 1);
+      else if (event.code === "ArrowLeft") runtime.windBy(-1);
+      else if (event.code === "ArrowRight") runtime.windBy(1);
       else if (event.code === "KeyC") nextCamera(runtime);
       else if (event.code === "KeyM") mute();
       else if (event.code === "KeyH") setClean((value) => !value);

@@ -244,7 +244,7 @@ A circuit with no curated `CircuitSpec` at all 404s rather than rendering an emp
 
 `/ghost` draws every circuit of the season as a line coloured by speed, with a dot going round each at the speed the pole car really did. All of them share one clock.
 
-A round's page puts the top ten's best qualifying laps on the real circuit together. Position, speed, throttle, brake and gear come from F1's timing feed through OpenF1, baked to static files by `scripts/build_ghost_laps.py`, so no visitor's page load touches OpenF1. The road is the surveyed one from the 3D viewer, except at Sepang, which has no survey and is rebuilt from the cars' own GPS.
+A round's page puts the top ten's best qualifying laps on the real circuit together. Position, speed, throttle, brake and gear come from F1's timing feed through OpenF1, baked to static files by `scripts/build_ghost_laps.py`, so no visitor's page load touches OpenF1. The road is the surveyed one from the 3D viewer, except at Sepang, which has no survey and is rebuilt from the cars' own GPS. Hills are the heights the cars reported at every circuit, because the survey's satellite heights include buildings and trees.
 
 **Watch.** Five cameras (TV, chase, onboard, helicopter, map), full, half and quarter speed, a running order to choose who is on track and who to follow, a map coloured by who is ahead where, and a speed and gap chart that doubles as the scrubber. The road can be painted with speed or with throttle and braking. Engine sound is synthesised from the recorded rpm and throttle; nothing plays before a click.
 

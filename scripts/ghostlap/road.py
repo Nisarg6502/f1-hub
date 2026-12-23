@@ -3,11 +3,14 @@
 Two ways to get one:
 
 - **surveyed**: the circuit's own 3D payload (`frontend/public/tracks`, or the
-  same build run locally). Real centreline, real elevation, measured widths
-  where they exist.
+  same build run locally). Real centreline, measured widths where they exist.
 - **gps**: no payload exists, so the road is reconstructed from the cars that
-  drove it. OpenF1 reports height as well as position, so even the elevation is
-  real; only the width is an estimate, and the page says so.
+  drove it; only the width is an estimate, and the page says so.
+
+Height always comes from the cars. OpenF1 reports it to the decimetre and ten
+cars agree to within a few centimetres. The payloads' own heights are read from
+a satellite surface model, which includes buildings and trees: it gave
+Singapore 40 m of hills (it has 5) and Albert Park 25% slopes (it has 1%).
 
 Either way the result is nudged sideways wherever ten cars agree the tarmac is
 somewhere other than where the map drew it. The upstream centrelines are traced
@@ -18,7 +21,7 @@ visibly); a ghost driving through a wall is a worse lie than moving the wall.
 from __future__ import annotations
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, grey_opening, map_coordinates, maximum_filter1d
 
 from .align import project
 
@@ -32,6 +35,10 @@ MAX_HALF_WIDTH_M = 9.0
 #: Cars this far past the drawn edge mean the map is wrong, not the GPS.
 REDRAW_BEYOND_M = 5.5
 REDRAW_MARGIN_M = 45.0
+#: Enough to lose GPS jitter, short enough to keep Eau Rouge.
+HEIGHT_SMOOTH_M = 15.0
+#: Anything narrower than this standing up from the ground is a building.
+CLUTTER_M = 160.0
 
 
 def ring_length(points: np.ndarray) -> float:
@@ -126,6 +133,41 @@ def from_gps(laps: list[np.ndarray]) -> dict:
         "right": np.full(count, GPS_HALF_WIDTH_M),
         "bank": np.zeros(count),
     }
+
+
+def heights_from_cars(laps: list[tuple[np.ndarray, np.ndarray]], count: int, length: float) -> np.ndarray:
+    """Road height at `count` even samples, from one `(s, height)` pair per lap."""
+    at = np.arange(count) * length / count
+    stack = []
+    for s, up in laps:
+        order = np.argsort(s % length)
+        stack.append(np.interp(at, (s % length)[order], up[order], period=length))
+    return gaussian_filter1d(np.median(stack, axis=0), HEIGHT_SMOOTH_M * count / length, mode="wrap")
+
+
+def settle_terrain(terrain: dict, centre: np.ndarray, up: np.ndarray) -> dict:
+    """The ground around a circuit with its buildings taken off, meeting the road.
+
+    Opening the surface model removes whatever is narrower than `CLUTTER_M`.
+    What is left is then moved by its error at the road, nearest road first.
+    """
+    nx, ny, spacing = terrain["nx"], terrain["ny"], terrain["spacing_m"]
+    size = max(3, int(round(CLUTTER_M / spacing)) | 1)
+    bare = grey_opening(np.array(terrain["u_dm"], float).reshape(ny, nx) / 10, size=size, mode="nearest")
+    bare = gaussian_filter(bare, 1.0, mode="nearest")
+
+    step = max(1, len(centre) // 400)
+    road_e, road_n, road_up = centre[::step, 0], centre[::step, 1], up[::step]
+    col = (road_e - terrain["origin_e_m"]) / spacing
+    row = (road_n - terrain["origin_n_m"]) / spacing
+    error = road_up - map_coordinates(bare, [row, col], order=1, mode="nearest")
+
+    e = terrain["origin_e_m"] + np.arange(nx) * spacing
+    n = terrain["origin_n_m"] + np.arange(ny) * spacing
+    apart = (e[None, :, None] - road_e) ** 2 + (n[:, None, None] - road_n) ** 2
+    weight = 1 / (60.0**2 + apart) ** 1.5
+    bare += (weight * error).sum(axis=2) / weight.sum(axis=2)
+    return {**terrain, "u_dm": [int(round(v * 10)) for v in bare.ravel()]}
 
 
 def overshoot(road: dict, passes: list[tuple[np.ndarray, np.ndarray]]):

@@ -189,10 +189,10 @@ export function Timeline({ runtime, className = "" }: { runtime: GhostRuntime; c
       className={`relative cursor-ew-resize touch-none select-none rounded-chip outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-flame-light ${className}`}
       onKeyDown={(event) => {
         const step = event.shiftKey ? 5 : 1;
-        if (event.key === "ArrowLeft") runtime.seek(runtime.t - step);
-        else if (event.key === "ArrowRight") runtime.seek(runtime.t + step);
-        else if (event.key === "Home") runtime.seek(-1);
-        else if (event.key === "End") runtime.seek(hero.player.seconds);
+        if (event.key === "ArrowLeft") runtime.windBy(-step);
+        else if (event.key === "ArrowRight") runtime.windBy(step);
+        else if (event.key === "Home") runtime.windTo(-1);
+        else if (event.key === "End") runtime.windTo(hero.player.seconds);
         else return;
         event.preventDefault();
         event.stopPropagation();
@@ -202,12 +202,13 @@ export function Timeline({ runtime, className = "" }: { runtime: GhostRuntime; c
         event.currentTarget.setPointerCapture(event.pointerId);
         const spot = at(event);
         setHover(spot);
-        runtime.seekTo(spot.s);
+        runtime.windToPlace(spot.s);
       }}
       onPointerMove={(event) => {
         const spot = at(event);
         setHover(spot);
-        if (dragging.current) runtime.seekTo(spot.s);
+        // Stay with the pointer, unless this is only the click's own jitter.
+        if (dragging.current && Math.abs(event.movementX) > 1) runtime.windToPlace(spot.s, 0.15);
       }}
       onPointerUp={(event) => {
         dragging.current = false;
@@ -243,7 +244,7 @@ export function Timeline({ runtime, className = "" }: { runtime: GhostRuntime; c
                   <span className="w-8 font-bold text-warm-100">{actor.label}</span>
                   <span className="flex-1 text-right tabular-nums">{Math.round(actor.player.speedAt(t))} km/h</span>
                   <span className="w-12 text-right tabular-nums">
-                    {actor === hero ? "" : formatGap(t - hero.player.timeAt(hover.s), 2)}
+                    {actor === hero ? "" : formatGap(t - hero.player.timeAt(hover.s))}
                   </span>
                 </div>
               );

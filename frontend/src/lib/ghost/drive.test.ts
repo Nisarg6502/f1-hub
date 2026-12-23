@@ -114,3 +114,77 @@ describe("a gamepad", () => {
     expect(actions).toEqual(["pause", "pause"]);
   });
 });
+
+describe("winding to another part of the lap", () => {
+  const settle = (runtime: GhostRuntime) => {
+    const seen = [runtime.t];
+    for (let k = 0; k < 60 * 5 && (k === 0 || seen.at(-1) !== seen.at(-2)); k += 1) {
+      runtime.tick(1 / 60);
+      seen.push(runtime.t);
+    }
+    return seen;
+  };
+
+  it("runs through the lap in between, both ways, and stops on the spot", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.watch({ from: 5 });
+    runtime.set({ playing: false });
+    const { cut } = runtime;
+    for (const goal of [60, 10]) {
+      runtime.windTo(goal);
+      expect(runtime.rushing).toBe(true);
+      const seen = settle(runtime);
+      expect(runtime.t).toBe(goal);
+      expect(seen.length).toBeGreaterThan(60);
+      expect(seen.length).toBeLessThan(60 * 3);
+      expect(runtime.rushing).toBe(false);
+    }
+    expect(runtime.cut).toBe(cut);
+  });
+
+  it("adds up presses made while it is still winding", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.watch({ from: 20 });
+    runtime.set({ playing: false });
+    runtime.windBy(1);
+    runtime.windBy(1);
+    settle(runtime);
+    expect(runtime.t).toBe(22);
+  });
+
+  it("keeps up with a drag", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.watch({ from: 5 });
+    runtime.set({ playing: false });
+    let behind = 0;
+    for (let k = 1; k <= 120; k += 1) {
+      const pointer = 5 + k * 0.5;
+      runtime.windTo(pointer, 0.15);
+      runtime.tick(1 / 60);
+      behind = Math.max(behind, pointer - runtime.t);
+    }
+    expect(behind).toBeLessThan(7);
+  });
+
+  it("stops where it is when paused", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.watch({ from: 5 });
+    runtime.windTo(60);
+    for (let k = 0; k < 10; k += 1) runtime.tick(1 / 60);
+    runtime.togglePlay();
+    const { t } = runtime;
+    runtime.tick(1 / 60);
+    expect(runtime.t).toBe(t);
+    expect(t).toBeLessThan(60);
+  });
+
+  it("is dropped when a drive starts", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.watch({ from: 5 });
+    runtime.windTo(60);
+    runtime.startDrive();
+    runtime.tick(1 / 60);
+    expect(runtime.t).toBeLessThan(0);
+    expect(runtime.rushing).toBe(false);
+  });
+});

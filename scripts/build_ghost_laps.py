@@ -141,7 +141,11 @@ def track_section(source: dict | None, laid: dict, length: float, s0: float) -> 
         "half_width_dm_l": dm(laid["left"]),
         "half_width_dm_r": dm(laid["right"]),
         "bank_ddeg": dm(laid["bank"]) if np.any(laid["bank"]) else None,
-        "terrain": source.get("terrain") if source else None,
+        "terrain": (
+            road.settle_terrain(source["terrain"], laid["centre"], up)
+            if source and source.get("terrain")
+            else None
+        ),
         "origin": source.get("origin") if source else None,
         "z_ref_m": source.get("z_ref_m", 0) if source else 0,
         "corners": [],
@@ -271,6 +275,13 @@ def bake_round(year: int, round_no: int) -> tuple[dict, dict]:
     length = road.ring_length(laid["centre"])
 
     placed = [unwrapped(r, place(r), laid["centre"], length) for r in raws]
+    heights = road.heights_from_cars(
+        [(s[in_lap(r)], r.xyz[in_lap(r)][:, 2] * align.EXPECTED_SCALE) for r, (s, _) in zip(raws, placed)],
+        len(laid["centre"]),
+        length,
+    )
+    # The feed's zero is its own; keep the survey's, which the ground is drawn to.
+    laid["up"] = heights + (np.median(laid["up"] - heights) if source else 0.0)
     try:
         filled = repair.thaw(raws, [s for s, _ in placed], length)
     except repair.CannotRepair as error:
@@ -334,6 +345,8 @@ def bake_round(year: int, round_no: int) -> tuple[dict, dict]:
         "p95": fit.p95 if fit else None,
         "moved": moved,
         "redrawn": redrawn,
+        "climb": float(np.ptp(laid["up"])),
+        "steepest": max(abs(g) for g in payload["track"]["grade_e4"]) / 1e4,
         "spread": spread.tolist() if spread is not None else None,
         "on_road": float(min(on_road)),
         "shift": [round(m.time_shift, 2) for m in motions],
@@ -419,7 +432,8 @@ def main() -> int:
                 f" moved {report['moved']:4.1f} m"
                 f" sector lines +-{spread[0]:.1f}/{spread[1]:.1f} m" if spread else
                 f"R{round_no:02d} {report['circuit']:<14} {report['road']:<8} laps {report['laps']:>2} no sector lines",
-                f" on road {report['on_road']:.1%} {len(text) / 1024:.0f} KB redrawn {report['redrawn']:.0f} m dropped {report['dropped']} filled {report['filled']}",
+                f" on road {report['on_road']:.1%} {len(text) / 1024:.0f} KB redrawn {report['redrawn']:.0f} m"
+                f" height range {report['climb']:.1f} m steepest {report['steepest']:.1%} dropped {report['dropped']} filled {report['filled']}",
                 flush=True,
             )
     if not args.no_write and entries:
