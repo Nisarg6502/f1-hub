@@ -365,26 +365,31 @@ export class GhostRuntime {
     this.rushing = false;
   }
 
-  /** Run the lap forwards or backwards to `t`, rather than jumping there. */
-  windTo(t: number) {
+  /**
+   * Run the lap forwards or backwards to `t`, rather than jumping there, in
+   * about `within` seconds. A drag or a held key calls this over and over, so
+   * the pace may rise on the way but never drops.
+   */
+  windTo(t: number, within = 1.6) {
     if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       this.seek(t);
       return;
     }
+    const pace = this.goal === null ? 12 : this.windRate;
     this.goal = Math.max(-RUN_IN, Math.min(this.end, t));
     const far = Math.abs(this.goal - this.t);
-    this.windRate = Math.max(12, far / 1.6);
+    this.windRate = Math.max(pace, far / within);
     this.rushing ||= far > 4;
   }
 
   /** Wind on from wherever it is already winding to, so held keys add up. */
   windBy(seconds: number) {
-    this.windTo((this.goal ?? this.t) + seconds);
+    this.windTo((this.goal ?? this.t) + seconds, 0.25);
   }
 
   /** Go to a place on the lap rather than a time. */
-  windToPlace(s: number) {
-    this.windTo(this.hero.player.timeAt(s));
+  windToPlace(s: number, within?: number) {
+    this.windTo(this.hero.player.timeAt(s), within);
   }
 
   private wind(dt: number) {
@@ -401,6 +406,7 @@ export class GhostRuntime {
 
   togglePlay() {
     if (this.state.playing) {
+      this.stopWinding();
       this.set({ playing: false });
       return;
     }

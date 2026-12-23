@@ -207,7 +207,8 @@ export function Timeline({ runtime, className = "" }: { runtime: GhostRuntime; c
       onPointerMove={(event) => {
         const spot = at(event);
         setHover(spot);
-        if (dragging.current) runtime.windToPlace(spot.s);
+        // Stay with the pointer, unless this is only the click's own jitter.
+        if (dragging.current && Math.abs(event.movementX) > 1) runtime.windToPlace(spot.s, 0.15);
       }}
       onPointerUp={(event) => {
         dragging.current = false;

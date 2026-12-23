@@ -152,6 +152,32 @@ describe("winding to another part of the lap", () => {
     expect(runtime.t).toBe(22);
   });
 
+  it("keeps up with a drag", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.watch({ from: 5 });
+    runtime.set({ playing: false });
+    let behind = 0;
+    for (let k = 1; k <= 120; k += 1) {
+      const pointer = 5 + k * 0.5;
+      runtime.windTo(pointer, 0.15);
+      runtime.tick(1 / 60);
+      behind = Math.max(behind, pointer - runtime.t);
+    }
+    expect(behind).toBeLessThan(7);
+  });
+
+  it("stops where it is when paused", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.watch({ from: 5 });
+    runtime.windTo(60);
+    for (let k = 0; k < 10; k += 1) runtime.tick(1 / 60);
+    runtime.togglePlay();
+    const { t } = runtime;
+    runtime.tick(1 / 60);
+    expect(runtime.t).toBe(t);
+    expect(t).toBeLessThan(60);
+  });
+
   it("is dropped when a drive starts", () => {
     const runtime = new GhostRuntime(payload);
     runtime.watch({ from: 5 });
