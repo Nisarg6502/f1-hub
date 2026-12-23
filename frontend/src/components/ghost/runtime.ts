@@ -155,6 +155,11 @@ export class GhostRuntime {
   now = 0;
   /** 1 while the map camera is in use. Set by the camera, read by the scene. */
   mapView = 0;
+  /** Where the clock is being wound to, or null when it is just running. */
+  private goal: number | null = null;
+  private windRate = 0;
+  /** Winding far enough that the TV cameras would strobe. */
+  rushing = false;
   /** Where the visitor is looking from. Set by the camera, read by sound and labels. */
   readonly view = {
     x: 0, y: 0, z: 0,
@@ -349,14 +354,49 @@ export class GhostRuntime {
   }
 
   seek(t: number) {
+    this.stopWinding();
     this.t = Math.max(-RUN_IN, Math.min(this.end, t));
     this.cut += 1;
     this.refresh(0);
   }
 
+  private stopWinding() {
+    this.goal = null;
+    this.rushing = false;
+  }
+
+  /** Run the lap forwards or backwards to `t`, rather than jumping there. */
+  windTo(t: number) {
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      this.seek(t);
+      return;
+    }
+    this.goal = Math.max(-RUN_IN, Math.min(this.end, t));
+    const far = Math.abs(this.goal - this.t);
+    this.windRate = Math.max(12, far / 1.6);
+    this.rushing ||= far > 4;
+  }
+
+  /** Wind on from wherever it is already winding to, so held keys add up. */
+  windBy(seconds: number) {
+    this.windTo((this.goal ?? this.t) + seconds);
+  }
+
   /** Go to a place on the lap rather than a time. */
-  seekTo(s: number) {
-    this.seek(this.hero.player.timeAt(s));
+  windToPlace(s: number) {
+    this.windTo(this.hero.player.timeAt(s));
+  }
+
+  private wind(dt: number) {
+    const left = this.goal! - this.t;
+    // Flat out, then easing in, but never so slowly that it crawls.
+    const step = Math.min(this.windRate, Math.max(3, Math.abs(left) * 5)) * dt;
+    if (step >= Math.abs(left)) {
+      this.t = this.goal!;
+      this.stopWinding();
+    } else {
+      this.t += Math.sign(left) * step;
+    }
   }
 
   togglePlay() {
@@ -420,6 +460,7 @@ export class GhostRuntime {
     this.wrongWay = 0;
     this.trailCount = 0;
     this.leftover = 0;
+    this.stopWinding();
     this.t = -COUNTDOWN;
     this.startProgress = 0;
     this.placeOnApproach();
@@ -627,6 +668,9 @@ export class GhostRuntime {
     this.now += dt;
     if (this.driving) {
       if (this.state.playing) this.simulate(dt);
+    } else if (this.goal !== null) {
+      // By the real clock, so a slow machine waits no longer than a fast one.
+      this.wind(Math.min(0.25, Math.max(0, elapsed)));
     } else if (this.state.playing) {
       this.t += dt * this.state.rate;
       if (this.t >= this.end) {

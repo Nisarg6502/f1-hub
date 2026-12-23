@@ -191,5 +191,25 @@ class ParsingTests(unittest.TestCase):
         self.assertIsNone(fetch.parse_time(None))
 
 
+class Heights(unittest.TestCase):
+    def test_height_comes_from_the_cars_and_one_bad_lap_is_outvoted(self):
+        length = 4000.0
+        s = np.arange(0, length, 13.0)
+        hill = lambda at: 10 * np.sin(2 * np.pi * at / length)  # noqa: E731
+        up = road.heights_from_cars([(s, hill(s)), (s + 5, hill(s + 5)), (s, hill(s) + 30)], 1000, length)
+        self.assertLess(np.abs(up - hill(np.arange(1000) * 4.0)).max(), 0.1)
+
+    def test_buildings_come_off_the_ground_and_it_meets_the_road(self):
+        nx = ny = 40
+        ground = np.full((ny, nx), 200)
+        ground[18:20, 18:20] = 600  # a 40 m tower, 60 m across
+        terrain = {"nx": nx, "ny": ny, "spacing_m": 30.0, "origin_e_m": 0.0, "origin_n_m": 0.0, "u_dm": ground.ravel().tolist()}
+        t = np.linspace(0, 2 * np.pi, 800, endpoint=False)
+        centre = np.stack([585 + 300 * np.cos(t), 585 + 300 * np.sin(t)], axis=1)
+        out = road.settle_terrain(terrain, centre, np.full(800, 25.0))
+        self.assertEqual({250}, set(out["u_dm"]))
+        self.assertEqual(200, terrain["u_dm"][0])
+
+
 if __name__ == "__main__":
     unittest.main()

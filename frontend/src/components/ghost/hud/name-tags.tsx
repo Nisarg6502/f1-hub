@@ -11,14 +11,19 @@ export function NameTags({ runtime }: { runtime: GhostRuntime }) {
   const state = useGhost(runtime);
   const layer = useRef<HTMLDivElement>(null);
   const nodes = useRef(new Map<string, HTMLDivElement>());
+  const wait = useRef(0);
   const ids = state.visible.filter((id) => id !== state.hero);
 
-  useEachFrame(runtime, () => {
+  useEachFrame(runtime, (dt) => {
     const box = layer.current;
     if (!box) return;
     const { matrix: m, x: ex, y: ey, z: ez } = runtime.view;
     const width = box.clientWidth;
     const height = box.clientHeight;
+    // Thousandths changing on every frame could not be read.
+    wait.current -= dt;
+    const count = wait.current <= 0;
+    if (count) wait.current = 0.1;
     const placed: { x: number; y: number }[] = [];
     for (const actor of runtime.onTrack()) {
       const node = nodes.current.get(actor.id);
@@ -36,12 +41,11 @@ export function NameTags({ runtime }: { runtime: GhostRuntime }) {
         continue;
       }
       // Two cars nose to tail would print their names on top of each other.
-      for (const other of placed) if (Math.abs(other.x - px) < 74 && Math.abs(other.y - py) < 24) py = other.y - 25;
+      for (const other of placed) if (Math.abs(other.x - px) < 96 && Math.abs(other.y - py) < 24) py = other.y - 25;
       placed.push({ x: px, y: py });
       node.style.opacity = map ? "1" : String(Math.min(1, (far - 9) / 5, (420 - far) / 120).toFixed(2));
       node.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, -100%)`;
-      const gap = runtime.t > 0.4 ? formatGap(actor.gap, 1) : "";
-      write(node.lastElementChild as HTMLElement, gap);
+      if (count) write(node.lastElementChild as HTMLElement, runtime.t > 0.4 ? formatGap(actor.gap) : "");
     }
   });
 
