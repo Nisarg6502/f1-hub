@@ -13,6 +13,7 @@
  */
 
 import type { TrackGeometryPayload } from "@/lib/circuit-geometry";
+import { settleDem } from "@/lib/settle-dem";
 import {
   ELEVATION_TILE_URL,
   TILE_PX,
@@ -203,8 +204,11 @@ function makeDem(
  * DEM it would hover above the ground in one place and sink through it in
  * another. Sampling the same surface the terrain mesh is built from makes the
  * two agree everywhere, by construction. The chart keeps the original payload.
+ * Once a circuit's heights are measured this is not needed: see `settleDem`.
  */
 function drape(payload: TrackGeometryPayload, dem: Dem): TrackGeometryPayload {
+  // A measured road is right as it stands; the ground has been fitted to it.
+  if (payload.elevation.measured) return { ...payload, terrain: null, bank_ddeg: null };
   const count = payload.e_dm.length;
   const raw = new Float32Array(count);
   for (let i = 0; i < count; i += 1) {
@@ -301,6 +305,20 @@ export async function loadRealWorld(
     // A partial DEM would put cliffs at the tile seams. Flat at the track's own
     // datum is honest and still a usable picture.
     heights.fill(payload.z_ref_m);
+  }
+  if (payload.elevation.measured) {
+    const { zoom, x0, y0, width, height } = demWindow;
+    settleDem(
+      heights,
+      width,
+      height,
+      (156543.03392 * Math.cos((origin.lat * Math.PI) / 180)) / 2 ** zoom,
+      payload.u_dm.map((up, i) => ({
+        px: (tileX(projection.toLon(payload.e_dm[i] / 10), zoom) - x0) * TILE_PX - 0.5,
+        py: (tileY(projection.toLat(payload.n_dm[i] / 10), zoom) - y0) * TILE_PX - 0.5,
+        height: up / 10 + payload.z_ref_m,
+      })),
+    );
   }
   const dem = makeDem(demWindow, heights, origin, demComplete);
 

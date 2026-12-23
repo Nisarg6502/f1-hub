@@ -194,11 +194,9 @@ export interface ResolvedTrackGeometry {
 /**
  * Decide what a circuit page should show.
  *
- * Live availability wins, but a bundled payload is always treated as ready even
- * when the API says otherwise. The four Batch 15 circuits ship inside the
- * frontend image and were never uploaded to the bucket, so trusting the bucket
- * listing alone would take four working circuits offline the moment this
- * shipped — and would do it again any time the listing degraded.
+ * A bundled payload always wins. It is ready even when the bucket listing has
+ * degraded, and it is the corrected copy where the bucket still holds one built
+ * on satellite heights. Live availability decides everything else.
  */
 export function resolveTrackGeometry(
   circuitId: string,
@@ -212,21 +210,21 @@ export function resolveTrackGeometry(
       entry.circuit_id?.toLowerCase() === wanted,
   );
 
+  if (bundledId) {
+    return {
+      state: "ready",
+      geometryId: bundledId,
+      url: null, // let trackGeometryUrl fall back to the bundled path
+      displayName: match?.display_name ?? null,
+    };
+  }
+
   if (match) {
     return {
       state: "ready",
       geometryId: match.circuit_id,
       url: match.url,
       displayName: match.display_name ?? null,
-    };
-  }
-
-  if (bundledId) {
-    return {
-      state: "ready",
-      geometryId: bundledId,
-      url: null, // let trackGeometryUrl fall back to the bundled path
-      displayName: null,
     };
   }
 

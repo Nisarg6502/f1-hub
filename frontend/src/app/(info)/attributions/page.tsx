@@ -84,7 +84,7 @@ export default function AttributionsPage() {
                   OpenTopoData
                 </a>
               </td>
-              <td>Circuit elevation for the 3D track models</td>
+              <td>Height of the land around the 3D track models</td>
               <td>Open dataset, free public endpoint</td>
             </tr>
             <tr>

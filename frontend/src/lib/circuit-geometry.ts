@@ -3,7 +3,7 @@
  *
  * The payloads are static files under `public/tracks/`, produced offline by
  * `scripts/build_track_geometry.py` from openly-licensed sources (centrelines
- * from bacinger/f1-circuits, elevation from OpenTopoData, widths and racing line
+ * from bacinger/f1-circuits, elevation from the cars' own position feed, widths and racing line
  * from TUMFTM/racetrack-database). They never change per race weekend, so they
  * are not served through the backend like everything else in `lib/api.ts` — see
  * `scripts/README.md`.
@@ -67,6 +67,8 @@ export interface TrackElevationStats {
   confidence: "high" | "medium" | "low" | "curated";
   confidence_reasons: string[];
   source: string;
+  /** Heights came from the cars themselves, not from a satellite. */
+  measured?: boolean;
   published_change_m: number | null;
   published_ratio: number | null;
   published_source: string;
@@ -129,30 +131,39 @@ export interface TrackGeometryPayload {
 }
 
 /**
- * Ergast `circuitId` -> geometry file id, for the circuits baked offline in
- * Batch 15 and committed to `frontend/public/tracks/`.
+ * Circuits whose payload is committed to `frontend/public/tracks/`. The geometry
+ * file id is the Ergast `circuitId`.
  *
- * This is NO LONGER the list of what the viewer can show — that is now runtime
- * state, since a payload can be generated on demand into GCS (see
- * `lib/track-geometry-api.ts`). It survives as a **safety net**: these four
- * ship inside the frontend image, so they must stay reachable even if the
- * bucket listing fails or the payloads have not been uploaded to GCS yet.
- * Without it, a degraded `/available` response would make four working circuits
- * silently disappear.
+ * This is NOT the list of what the viewer can show: a payload can also be
+ * generated on demand into GCS (see `lib/track-geometry-api.ts`). These ship
+ * inside the frontend image, so they stay reachable if the bucket listing
+ * fails, and they win over a bucket copy: ten of the copies there predate the
+ * heights the cars measured and still show buildings as hills.
  */
-const BUNDLED_GEOMETRY_BY_CIRCUIT_ID: Record<string, string> = {
-  spa: "spa",
-  americas: "americas",
-  interlagos: "interlagos",
-  zandvoort: "zandvoort",
-};
+const BUNDLED_GEOMETRY_IDS: readonly string[] = [
+  "albert_park",
+  "americas",
+  "catalunya",
+  "hungaroring",
+  "interlagos",
+  "monaco",
+  "monza",
+  "red_bull_ring",
+  "rodriguez",
+  "shanghai",
+  "silverstone",
+  "spa",
+  "villeneuve",
+  "zandvoort",
+];
 
 /** Only the circuits whose payload is committed to the frontend image. */
 export function getBundledTrackGeometryId(
   circuitId?: string | null,
 ): string | null {
   if (!circuitId) return null;
-  return BUNDLED_GEOMETRY_BY_CIRCUIT_ID[circuitId.toLowerCase()] ?? null;
+  const id = circuitId.toLowerCase();
+  return BUNDLED_GEOMETRY_IDS.includes(id) ? id : null;
 }
 
 /**
@@ -188,12 +199,13 @@ export function trackGeometryUrl(
 
 /** Circuits whose payload ships in the frontend image. */
 export function listTrackGeometryIds(): string[] {
-  return Object.values(BUNDLED_GEOMETRY_BY_CIRCUIT_ID);
+  return [...BUNDLED_GEOMETRY_IDS];
 }
 
 /** Human-readable label for the confidence badge. */
 export function describeConfidence(stats: TrackElevationStats): string {
   const dataset = stats.source;
+  if (stats.measured) return `Height measured by the cars · ${dataset}`;
   if (stats.confidence === "curated") return `Profile curated · ${dataset}`;
   return `${dataset} · confidence ${stats.confidence}`;
 }

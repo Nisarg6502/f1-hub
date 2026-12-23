@@ -92,8 +92,8 @@ export default async function CircuitDetailPage({ params }: PageProps) {
         </h1>
         <p className="font-medium text-[13px] text-warm-400 mt-2 max-w-2xl">
           {geometry.state === "ready"
-            ? "Rendered from the real circuit centreline and an open elevation model. Drag to orbit, scrub the profile to move the camera, or fly a corner."
-            : "Built on demand from the real circuit centreline and an open elevation model, then kept forever."}
+            ? "Rendered from the real circuit centreline, with the road at the height the cars measured. Drag to orbit, scrub the profile to move the camera, or fly a corner."
+            : "Built on demand from the real circuit centreline and the road heights the cars measured, then kept forever."}
         </p>
       </header>
 
