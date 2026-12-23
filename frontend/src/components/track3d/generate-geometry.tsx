@@ -169,9 +169,9 @@ export default function GenerateGeometry({
 
           {!running && !busyNotice && (
             <p className="font-medium text-[13px] text-warm-400 leading-relaxed max-w-xl mb-6">
-              This circuit&apos;s elevation model has not been built yet. Generating
-              it samples a real elevation dataset along the track and bakes the
-              3D geometry — it takes a couple of minutes, and only ever has to
+              This circuit&apos;s 3D model has not been built yet. Generating it
+              takes the road&apos;s height from the cars and the land around it
+              from an open elevation dataset — it takes a couple of minutes, and only ever has to
               happen once. After that it loads instantly for everyone.
             </p>
           )}

@@ -48,8 +48,9 @@ export default function DataSourcesPage() {
               </td>
               <td>
                 Near-live timing on Watch, the per-session weather on every
-                race page, and the car positions and telemetry behind{" "}
-                <Link href="/ghost">Ghost laps</Link>
+                race page, the car positions and telemetry behind{" "}
+                <Link href="/ghost">Ghost laps</Link>, and the road heights on the
+                3D circuits, as the cars reported them
               </td>
               <td>
                 Seconds to minutes behind; ghost laps are built once, after
@@ -88,7 +89,7 @@ export default function DataSourcesPage() {
                   OpenTopoData
                 </a>
               </td>
-              <td>Circuit elevation, used to build the 3D track models</td>
+              <td>Height of the land around the 3D track models</td>
               <td>Built once per circuit</td>
             </tr>
             <tr>

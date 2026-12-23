@@ -212,7 +212,7 @@ This page has no season selector; it always shows the active season.
 
 ## 3D elevation viewer (`/circuits/[circuitId]`)
 
-A WebGL model of one circuit built from its real centreline and an open elevation model — elevation being the one thing a 2D outline cannot convey, and much of why Eau Rouge, COTA's Turn 1 and the Interlagos bowl matter.
+A WebGL model of one circuit built from its real centreline and the road heights the cars measured — elevation being the one thing a 2D outline cannot convey, and much of why Eau Rouge, COTA's Turn 1 and the Interlagos bowl matter.
 
 **Any circuit on the calendar can be generated on demand, by anyone.** All 22 are curated in `scripts/trackgeo/curated.py`; a circuit without a payload yet shows a "Generate 3D view" button instead of the viewer. Clicking it runs the real elevation pipeline as a Cloud Run Job, which writes `gs://f1-scratch-assets/tracks/<key>.json` and reports its phase and percentage into Mongo as it works — so the loader shows what is actually happening ("Sampling elevation data…", "Aligning racing line…"), not a fake progress bar. A build takes roughly a minute. It only ever has to happen once: the payload is permanent and every later visitor loads it instantly.
 
@@ -236,7 +236,7 @@ A circuit with no curated `CircuitSpec` at all 404s rather than rendering an emp
 
 **Without WebGL**, the page falls back to the static circuit outline plus a fully working elevation profile — the numbers are the content, the 3D is the presentation. Screen readers get the elevation figures and every highlight as text rather than a canvas. Under `prefers-reduced-motion` the intro flight and flythroughs resolve without animating.
 
-**Provenance is stated on the page**: centrelines from `bacinger/f1-circuits` (MIT), elevation from OpenTopoData (EU-DEM / NED / SRTM), widths and racing line from `TUMFTM/racetrack-database`, and banking curated from published figures — a 25 m elevation grid cannot resolve camber across a 15 m road. A badge shows the source dataset and a confidence grade for each circuit.
+**Provenance is stated on the page**: centrelines from `bacinger/f1-circuits` (MIT), road height from the cars' positions (OpenF1), the surrounding land from OpenTopoData (EU-DEM / NED / SRTM), widths and racing line from `TUMFTM/racetrack-database`, and banking curated from published figures — a 25 m elevation grid cannot resolve camber across a 15 m road. A badge shows the source dataset and a confidence grade for each circuit.
 
 ---
 

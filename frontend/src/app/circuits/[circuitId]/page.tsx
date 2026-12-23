@@ -92,8 +92,8 @@ export default async function CircuitDetailPage({ params }: PageProps) {
         </h1>
         <p className="font-medium text-[13px] text-warm-400 mt-2 max-w-2xl">
           {geometry.state === "ready"
-            ? "Rendered from the real circuit centreline and an open elevation model. Drag to orbit, scrub the profile to move the camera, or fly a corner."
-            : "Built on demand from the real circuit centreline and an open elevation model, then kept forever."}
+            ? "Rendered from the real circuit centreline, with the road at the height the cars measured. Drag to orbit, scrub the profile to move the camera, or fly a corner."
+            : "Built on demand from the real circuit centreline and the road heights the cars measured, then kept forever."}
         </p>
       </header>
 
@@ -135,7 +135,16 @@ export default async function CircuitDetailPage({ params }: PageProps) {
         >
           bacinger/f1-circuits
         </a>{" "}
-        (MIT). Elevation sampled from{" "}
+        (MIT). Road height from the cars&apos; own positions, via{" "}
+        <a
+          href="https://openf1.org"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline hover:text-warm-300"
+        >
+          OpenF1
+        </a>
+        . Sea level and the surrounding land from{" "}
         <a
           href="https://www.opentopodata.org/"
           target="_blank"

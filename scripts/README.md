@@ -103,6 +103,10 @@ bucket that already serves driver, team and flag images through
 `NEXT_PUBLIC_ASSET_BASE_URL`. The local directory is still a first-class
 destination for CLI use; this is an added sink, not a replacement.
 
+A circuit committed to the local directory and listed in `BUNDLED_GEOMETRY_IDS`
+(`frontend/src/lib/circuit-geometry.ts`) is served from there even if the bucket
+has a copy, so rebuilding one of those means committing the new file.
+
 **The quota counter goes to Mongo.** See the section above — a per-execution
 counter on ephemeral disk silently blows the real daily limit.
 
@@ -355,14 +359,33 @@ GeoJSON LineString
 - **Terrain must use the same DEM dataset as the track.** Different vertical datums
   (EVRS / EGM96 / NAVD88) offset the ribbon from the ground across the whole scene.
 
+## Heights measured by the cars
+
+Satellite datasets are surface models: grandstands, towers and woods count as
+ground, and no filter along the lap can tell them from a hill. F1's position feed
+carries height too, and ten cars agree on it to within centimetres. So the last
+step of every build (`trackgeo/car_heights.py`) replaces the road's height with
+the measured one from `trackgeo/car_heights.json`, takes the clutter off the
+terrain and moves it to meet the road. Sea level still comes from the survey.
+Singapore went from 40 m of hills to 5, Albert Park from 16 m to 2.4 m.
+
+```bash
+python scripts/build_car_heights.py                                 # after baking ghost laps at a new circuit
+python scripts/build_car_heights.py --apply frontend/public/tracks  # correct existing payloads in place
+```
+
+A circuit with no measured lap keeps its satellite heights. Payloads carrying
+`elevation.measured` also make the photo view fit its ground to the road
+(`frontend/src/lib/settle-dem.ts`).
+
 ## Current results
 
 | circuit | dataset | measured Δ | published | ratio | quality |
 |---|---|---|---|---|---|
-| Spa | `eudem25m` | 107.2 m | 102.2 m | 1.05 | high |
-| Interlagos | `srtm30m` | 43.5 m | 43 m | 1.01 | high |
-| Austin | `ned10m` | 30.9 m | 41 m | 0.75 | high data, see below |
-| Zandvoort | `eudem25m` | 5.1 m | unverified | — | medium |
+| Spa | cars | 102.3 m | 102.2 m | 1.00 | high |
+| Interlagos | cars | 42.9 m | 43 m | 1.00 | high |
+| Austin | cars | 30.1 m | 41 m | 0.73 | high data, see below |
+| Zandvoort | cars | 8.8 m | unverified | — | high |
 
 `confidence` grades **data quality** — noise, outliers, closure drift, null
 coverage, inter-dataset spread. Agreement with a published figure is reported

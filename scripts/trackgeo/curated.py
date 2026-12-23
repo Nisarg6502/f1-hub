@@ -188,7 +188,7 @@ SPECS: tuple[CircuitSpec, ...] = (
                 expect_len_m=1100.0,
                 search_window_m=1400.0,
                 blurb=(
-                    "The whole climb, end to end: 65 m of altitude gained between "
+                    "The whole climb, end to end: 70 m of altitude gained between "
                     "the bottom of Eau Rouge and the crest at Les Combes."
                 ),
             ),
@@ -208,7 +208,7 @@ SPECS: tuple[CircuitSpec, ...] = (
             (5943.0, "Blanchimont"),
             (6742.0, "Bus Stop"),
         ),
-        notes="Validated: 107.2 m measured against 102.2 m published (ratio 1.05).",
+        notes="Validated: 102.3 m measured by the cars against 102.2 m published.",
     ),
     CircuitSpec(
         key="americas",
@@ -263,10 +263,8 @@ SPECS: tuple[CircuitSpec, ...] = (
         # and its numbering does not map cleanly onto detected apexes.
         corner_names=((665.0, "Turn 1"),),
         notes=(
-            "ned10m (10 m bare-earth lidar) measures 30.9 m; the 30 m DSM products "
-            "report 36-37 m because they include the Turn 1 grandstands and tower. "
-            "The bare-earth figure is the racing surface, so it is kept despite "
-            "disagreeing with the published 41 m."
+            "The cars measure 30.1 m and ned10m (10 m bare-earth lidar) 30.9 m, so "
+            "that is kept despite disagreeing with the published 41 m."
         ),
     ),
     CircuitSpec(
@@ -330,7 +328,7 @@ SPECS: tuple[CircuitSpec, ...] = (
             (2755.0, "Bico de Pato"),
             (3245.0, "Junção"),
         ),
-        notes="Validated: 43.5 m measured against 43 m published (ratio 1.01).",
+        notes="Validated: 42.9 m measured by the cars against 43 m published.",
     ),
     CircuitSpec(
         key="zandvoort",
@@ -382,10 +380,8 @@ SPECS: tuple[CircuitSpec, ...] = (
         ),
         want_terrain=True,
         notes=(
-            "Weakest of the four for gross elevation: eudem25m measures 5.1 m while "
-            "srtm30m/mapzen report 8.8 m and aster30m 12.5 m — a 2.5x spread, so "
-            "confidence is capped at medium. eudem25m is kept as the cleanest "
-            "(0% outliers). The banking is the real story here."
+            "The satellite datasets disagree 2.5x here (5.1 to 12.5 m); the cars "
+            "measure 8.8 m. The banking is the real story."
         ),
     ),
     # ----------------------------------------------------------------------
