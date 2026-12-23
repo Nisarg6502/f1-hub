@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HOME_LAYOUT,
   HOME_LAYOUT_KEY,
+  HOME_LAYOUT_MIGRATIONS,
   HOME_LAYOUT_VERSION,
   WIDGET_CATALOGUE,
   WIDGET_TYPES,
@@ -59,7 +60,7 @@ describe("catalogue", () => {
 
   it("reserves the full-width size for the countdown and the old full-width strips", () => {
     const full = WIDGET_TYPES.filter((t) => WIDGET_CATALOGUE[t].sizes.includes("full"));
-    expect(full.sort()).toEqual(["catch-up", "countdown", "explore", "race-week", "real-world", "tips"]);
+    expect(full.sort()).toEqual(["catch-up", "countdown", "explore", "ghost-lap", "race-week", "real-world", "tips"]);
   });
 
   it("flags every result-bearing widget for spoiler mode", () => {
@@ -86,6 +87,7 @@ describe("catalogue", () => {
       "leader",
       "last-race",
       "next-circuit",
+      "ghost-lap",
       "real-world",
       "explore",
       "tips",
@@ -122,7 +124,7 @@ describe("reducers", () => {
     const next = addWidget(DEFAULT_HOME_LAYOUT, "driver-standings");
     expect(types(next).at(-1)).toBe("driver-standings");
     expect(next.items.at(-1)).toMatchObject({ id: "driver-standings", size: "m" });
-    expect(DEFAULT_HOME_LAYOUT.items).toHaveLength(9); // not mutated
+    expect(DEFAULT_HOME_LAYOUT.items).toHaveLength(10); // not mutated
   });
 
   it("adds at a requested index and coerces the requested size", () => {
@@ -207,9 +209,10 @@ describe("placeLayout (reflow)", () => {
       ["leader", 3, 0],
       ["last-race", 3, 2],
       ["next-circuit", 3, 3],
-      ["real-world", 4, 0],
-      ["explore", 5, 0],
-      ["tips", 6, 0],
+      ["ghost-lap", 4, 0],
+      ["real-world", 5, 0],
+      ["explore", 6, 0],
+      ["tips", 7, 0],
     ]);
     const phone = placeLayout(DEFAULT_HOME_LAYOUT.items, 2);
     expect(phone.find((p) => p.id === "last-race")).toMatchObject({ row: 4, column: 0 });
@@ -320,7 +323,7 @@ describe("parseHomeLayout", () => {
 
   describe("versions", () => {
     it("refuses data from a newer version rather than guessing", () => {
-      expect(parseHomeLayout(stored([{ id: "a", type: "leader", size: "s" }], 2))).toBe(
+      expect(parseHomeLayout(stored([{ id: "a", type: "leader", size: "s" }], HOME_LAYOUT_VERSION + 1))).toBe(
         DEFAULT_HOME_LAYOUT
       );
     });
@@ -338,6 +341,7 @@ describe("parseHomeLayout", () => {
     it("walks an older version through the migration chain", () => {
       // A hypothetical v0 that stored `widgets: [[type, size]]` tuples.
       const migrations: Record<number, LayoutMigration> = {
+        ...HOME_LAYOUT_MIGRATIONS,
         0: (data) => ({
           version: 1,
           items: (data.widgets as [string, string][]).map(([type, size]) => ({
@@ -351,6 +355,18 @@ describe("parseHomeLayout", () => {
       expect(parseHomeLayout(raw, migrations).items).toEqual([
         { id: "leader", type: "leader", size: "s" },
       ]);
+    });
+
+    it("moves a written-out version 1 default to the new default, and nothing else", () => {
+      const old = DEFAULT_HOME_LAYOUT.items.filter((item) => item.type !== "ghost-lap");
+      expect(parseHomeLayout(stored(old, 1))).toBe(DEFAULT_HOME_LAYOUT);
+      const custom = old.filter((item) => item.type !== "tips");
+      expect(parseHomeLayout(stored(custom, 1)).items).toEqual(custom);
+    });
+
+    it("leaves the ghost lap widget removed for someone who removed it", () => {
+      const without = removeWidget(DEFAULT_HOME_LAYOUT, "ghost-lap");
+      expect(parseHomeLayout(serialiseHomeLayout(without))).toEqual(without);
     });
   });
 });

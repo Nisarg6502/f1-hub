@@ -1,3 +1,4 @@
+import type { GhostManifestEntry } from "@/lib/ghost/types";
 import type { DriverStanding, Race, RaceResult } from "@/lib/api";
 import { computeTitleDecider, countRemainingRounds } from "@/lib/championship-math";
 import { getCircuitImagePath } from "@/lib/circuit-images";
@@ -47,6 +48,13 @@ export interface HomeSession {
   id: string;
   sessionLabel: string;
   startTimeMs: number;
+}
+
+export interface HomeGhost {
+  season: number;
+  /** How many circuits can be driven. */
+  rounds: number;
+  entry: Pick<GhostManifestEntry, "round" | "raceName" | "locality" | "circuitName" | "outline" | "lengthM" | "pole">;
 }
 
 export interface HiddenRoundRef {
@@ -105,6 +113,8 @@ export interface HomeData {
   seasonOver: boolean;
   /** The latest race when it has run but its results are not published yet. */
   lastRacePending: { raceName: string; href: string } | null;
+  /** The newest pole lap this visitor may see, for the ghost-lap widget. */
+  ghost: HomeGhost | null;
   /** Whether `RaceWeekGlimpse` will render anything. See `glimpseHasContent`. */
   raceWeekActive: boolean;
 }
@@ -144,6 +154,7 @@ export function buildHomeData({
   standingsRound = null,
   lastRaceResults,
   spoilers = { season: [], lastRace: [] },
+  ghost = null,
 }: {
   seasonYear: number;
   nowMs: number;
@@ -154,6 +165,7 @@ export function buildHomeData({
   /** Results of the most recent completed race, if they could be fetched. */
   lastRaceResults: RaceResult[];
   spoilers?: HomeData["spoilers"];
+  ghost?: HomeGhost | null;
 }): HomeData {
   const withTs = races
     .map((race) => ({ race, ts: parseRaceMs(race.date, race.time) }))
@@ -267,6 +279,7 @@ export function buildHomeData({
       latestCompletedRace && lastRaceResults.length === 0 && spoilers.lastRace.length === 0
         ? { raceName: latestCompletedRace.raceName, href: `/schedule/${seasonYear}/${latestCompletedRace.round}` }
         : null,
+    ghost,
     raceWeekActive: glimpseHasContent(races, nowMs),
   };
 }

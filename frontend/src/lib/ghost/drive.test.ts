@@ -1,0 +1,116 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { DriveControls } from "@/components/ghost/controls";
+import { GhostRuntime } from "@/components/ghost/runtime";
+import { LapPlayer } from "./lap";
+import { encodeGhost } from "./share";
+import type { GhostLap, GhostPayload } from "./types";
+
+/** Monaco: the shortest lap, so the quickest to drive. */
+const payload = JSON.parse(readFileSync(join(process.cwd(), "public/ghost/2026/6.json"), "utf8")) as GhostPayload;
+const flatOut = () => ({ steer: 0, throttle: 1, brake: 0 });
+
+function drive(runtime: GhostRuntime, until: () => boolean) {
+  for (let k = 0; k < 60 * 400 && !until(); k += 1) runtime.tick(1 / 60);
+  expect(until()).toBe(true);
+}
+
+describe("giving up on a drive", () => {
+  it("leaves no lap behind when there was no best", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.takeWheel(flatOut);
+    runtime.startDrive();
+    drive(runtime, () => runtime.state.mode === "drive" && runtime.t > 3);
+    runtime.watch({ hero: runtime.pole.id });
+    expect(runtime.you).toBeNull();
+    expect(runtime.hero).toBe(runtime.pole);
+  });
+
+  it("goes back to showing an earlier best", () => {
+    const runtime = new GhostRuntime(payload);
+    const best: GhostLap = { ...payload.laps[4], seconds: payload.laps[4].seconds };
+    runtime.setBest(best, false);
+    runtime.startDrive();
+    drive(runtime, () => runtime.state.mode === "drive");
+    runtime.watch();
+    expect(runtime.you?.player.lap).toBe(best);
+  });
+});
+
+describe("help", () => {
+  it("counts even if it is switched off just before the line", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.takeWheel(flatOut);
+    runtime.startDrive();
+    drive(runtime, () => runtime.t > 0 && runtime.hero.sample.s > runtime.road.length - 60);
+    runtime.set({ autoBrake: false, steerHelp: false });
+    drive(runtime, () => runtime.state.mode === "result");
+    expect(runtime.state.result?.assisted).toBe(true);
+    expect(runtime.state.bestAssisted).toBe(true);
+    // And the lap just driven is still there to watch back.
+    runtime.watch({ hero: "YOU" });
+    expect(runtime.hero.player.lap).toBe(runtime.state.best);
+  });
+
+  it("does not carry over to the next lap", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.takeWheel(flatOut);
+    runtime.startDrive();
+    drive(runtime, () => runtime.t > 2);
+    runtime.set({ autoBrake: false, steerHelp: false });
+    runtime.startDrive();
+    // Hands off and unaided the car goes nowhere near the finish, so look at the flag itself.
+    drive(runtime, () => runtime.state.mode === "drive" && runtime.t > 1);
+    expect((runtime as unknown as { helped: boolean }).helped).toBe(false);
+  });
+});
+
+describe("a lap too slow for a link", () => {
+  const pole = new LapPlayer(payload.laps[0], payload.dt, payload.track.length_m, payload.gearRatios);
+  /** Pole, then parked on the last metre for a while. */
+  const parked = (wait: number) => {
+    const lap = payload.laps[0];
+    const extra = Math.round(wait / payload.dt);
+    const hold = <T,>(values: T[]) => [...values.slice(0, 40), ...Array<T>(extra).fill(values[39]), ...values.slice(40)];
+    const slow = {
+      ...lap, seconds: lap.seconds + extra * payload.dt,
+      s_dm: hold(lap.s_dm), lat_cm: hold(lap.lat_cm), v: hold(lap.v), th: hold(lap.th), br: hold(lap.br),
+    };
+    return new LapPlayer(slow, payload.dt, payload.track.length_m, payload.gearRatios);
+  };
+  const tag = (seconds: number) => ({ season: 2026, round: 6, seconds, assisted: false, initials: "ABC" });
+
+  it("is refused rather than bent to fit", () => {
+    const slow = parked(100);
+    expect(encodeGhost(tag(slow.seconds), slow, pole)).not.toBeNull();
+    for (const wait of [140, 560]) {
+      const lost = parked(wait);
+      expect(encodeGhost(tag(lost.seconds), lost, pole)).toBeNull();
+    }
+  });
+});
+
+describe("a gamepad", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("fires once per press, whether or not the car is moving", () => {
+    const start = { pressed: false, value: 0 };
+    const buttons = Array.from({ length: 16 }, (_, k) => (k === 9 ? start : { pressed: false, value: 0 }));
+    vi.stubGlobal("navigator", { getGamepads: () => [{ connected: true, buttons, axes: [0] }] });
+    vi.stubGlobal("window", { addEventListener: () => {}, removeEventListener: () => {} });
+    const actions: string[] = [];
+    const controls = new DriveControls(false);
+    controls.attach((action) => actions.push(action));
+    controls.poll();
+    start.pressed = true;
+    for (let k = 0; k < 5; k += 1) controls.poll();
+    expect(actions).toEqual(["pause"]);
+    start.pressed = false;
+    controls.poll();
+    start.pressed = true;
+    controls.poll();
+    expect(actions).toEqual(["pause", "pause"]);
+  });
+});

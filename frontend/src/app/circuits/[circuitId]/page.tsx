@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import GenerateGeometry from "@/components/track3d/generate-geometry";
 import TrackViewer from "@/components/track3d/track-viewer-mount";
 import { getActiveSeasonYear, getSeasonRaces } from "@/lib/api";
+import { ghostLapsByCircuit } from "@/lib/ghost/manifest";
 import { getCircuitImagePath } from "@/lib/circuit-images";
 import { getBundledTrackGeometryId } from "@/lib/circuit-geometry";
 import {
@@ -56,6 +57,7 @@ export default async function CircuitDetailPage({ params }: PageProps) {
 
   const circuit = race?.Circuit;
   const name = circuit?.circuitName ?? circuitId;
+  const ghostHref = ghostLapsByCircuit()[geometry.geometryId ?? circuitId];
   const fallbackImage = getCircuitImagePath(
     circuit?.Location?.country,
     circuit?.Location?.locality,
@@ -94,6 +96,19 @@ export default async function CircuitDetailPage({ params }: PageProps) {
             : "Built on demand from the real circuit centreline and an open elevation model, then kept forever."}
         </p>
       </header>
+
+      {ghostHref && (
+        <Link
+          href={ghostHref}
+          prefetch={false}
+          className="group mb-6 inline-flex min-h-11 items-center gap-3 rounded-control border border-primary/32 bg-primary-container/14 px-4 py-2.5 text-[14px] font-semibold text-primary transition-transform duration-150 active:scale-[0.98]"
+        >
+          Drive this circuit against the pole lap
+          <span className="material-symbols-outlined text-[18px] transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true">
+            arrow_forward
+          </span>
+        </Link>
+      )}
 
       {geometry.state === "ready" ? (
         <TrackViewer

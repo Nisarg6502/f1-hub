@@ -33,6 +33,8 @@ function GyroTilt({ children }: { children: ReactNode }) {
 interface CircuitsGalleryProps {
   races: Race[];
   circuitDetails: CircuitDetail[];
+  /** Ghost lap page by circuit id. */
+  ghostLaps?: Record<string, string>;
 }
 
 // Rotating accent palette so the grid reads with variety.
@@ -53,6 +55,7 @@ const PALETTE = [
 export default function CircuitsGallery({
   races,
   circuitDetails,
+  ghostLaps = {},
 }: CircuitsGalleryProps) {
   const [selected, setSelected] = useState<{
     detail: CircuitDetail;
@@ -170,6 +173,7 @@ export default function CircuitsGallery({
           circuitImagePath={selected.circuitImagePath}
           flagPath={selected.flagPath}
           circuitId={selected.circuitId}
+          ghostHref={selected.circuitId ? ghostLaps[selected.circuitId] : null}
         />
       )}
     </>

@@ -54,6 +54,13 @@ interface Tip {
 function buildTips(pitwallHref: string | null): Tip[] {
   const tips: Tip[] = [
     {
+      id: "ghost-laps",
+      icon: "timer",
+      title: "Drive against the pole lap",
+      blurb: "Real qualifying laps in 3D, and your time in the real order",
+      href: "/ghost",
+    },
+    {
       id: "circuit-3d",
       icon: "landscape",
       title: "Circuits in 3D",
@@ -92,7 +99,7 @@ function buildTips(pitwallHref: string | null): Tip[] {
   ];
 
   if (pitwallHref) {
-    // Second in the list rather than last: it is the deepest surface in the app
+    // Near the top rather than last: it is the deepest surface in the app
     // (three navigations from here) and the one most worth finding.
     tips.splice(1, 0, {
       id: "pitwall",

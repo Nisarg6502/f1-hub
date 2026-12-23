@@ -44,7 +44,7 @@ export default function AttributionsPage() {
                   OpenF1
                 </a>
               </td>
-              <td>Near-live timing and per-session weather</td>
+              <td>Near-live timing, per-session weather, and ghost lap telemetry</td>
               <td>Free public API, used under its own terms</td>
             </tr>
             <tr>
@@ -86,6 +86,19 @@ export default function AttributionsPage() {
               </td>
               <td>Circuit elevation for the 3D track models</td>
               <td>Open dataset, free public endpoint</td>
+            </tr>
+            <tr>
+              <td>
+                <a
+                  href="https://www.openstreetmap.org/copyright"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  OpenStreetMap
+                </a>
+              </td>
+              <td>Buildings and woodland around the 3D circuits</td>
+              <td>© OpenStreetMap contributors, Open Database License</td>
             </tr>
           </tbody>
         </table>

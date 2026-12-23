@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import type { WidgetSize } from "@/lib/home-layout";
 import { getDriverImagePath, hasDriverImage } from "@/lib/driver-images";
 import type { HomeData } from "./home-data";
@@ -30,6 +30,33 @@ export interface WidgetProps {
 export interface HomeSlots {
   raceWeek: ReactNode;
   catchUp: ReactNode;
+}
+
+/**
+ * Play a decorative clip only while it is on screen, and not at all for a
+ * visitor who prefers reduced motion or has asked to save data: they keep the
+ * poster, which is the same picture. With `preload="none"` the file is not
+ * fetched until it is actually going to play.
+ */
+export function useAmbientVideo(ref: RefObject<HTMLVideoElement | null>, disabled = false) {
+  useEffect(() => {
+    const video = ref.current;
+    if (!video || disabled) return;
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+      ?.saveData;
+    if (reduceMotion || saveData) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) video.play().catch(() => {});
+        else video.pause();
+      },
+      { threshold: 0.35 },
+    );
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, [ref, disabled]);
 }
 
 /** The small all-caps label every card leads with. */

@@ -12,6 +12,9 @@ import HomeGrid from "@/components/home/home-grid";
 import { buildHomeData, latestCompletedRace } from "@/components/home/home-data";
 import CatchUpCard from "@/components/catch-up-card";
 import { getSpoilerContext } from "@/lib/spoilers-server";
+import { GHOST_SEASONS, ghostRounds } from "@/lib/ghost/manifest";
+import { getGhostSpoilers } from "@/lib/ghost/spoilers";
+import type { HomeGhost } from "@/components/home/home-data";
 
 // Rendered per request: the "next race" and "latest winner" depend on the
 // current time, so a prerender goes stale the moment a race is run.
@@ -22,6 +25,19 @@ export const dynamic = "force-dynamic";
  * page is `force-dynamic`, so one read per request is the intended value. */
 function requestTime(): number {
   return Date.now();
+}
+
+/** The newest ghost lap that is not hidden from this visitor. Its season is the
+ * laps' own, which every January is not the one the rest of the page is about. */
+async function latestGhost(nowMs: number): Promise<HomeGhost | null> {
+  const [season] = GHOST_SEASONS;
+  if (!season) return null;
+  const rounds = ghostRounds(season);
+  const spoilers = await getGhostSpoilers(season, nowMs);
+  const entry = rounds.filter((each) => !spoilers.round(each.round)).at(-1);
+  if (!entry) return null;
+  const { round, raceName, locality, circuitName, outline, lengthM, pole } = entry;
+  return { season, rounds: rounds.length, entry: { round, raceName, locality, circuitName, outline, lengthM, pole } };
 }
 
 /**
@@ -81,6 +97,7 @@ export default async function Home() {
     driverStandings,
     standingsRound,
     lastRaceResults,
+    ghost: await latestGhost(nowMs),
     spoilers: { season: spoilers.hidden.map(ref), lastRace: lastHidden ? [ref(lastHidden)] : [] },
   });
 

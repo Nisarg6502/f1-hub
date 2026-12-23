@@ -6,6 +6,7 @@ import CountdownWidget from "./widgets/countdown-widget";
 import SeasonWidget from "./widgets/season-widget";
 import { LastRaceWidget, LeaderWidget, NextCircuitWidget } from "./widgets/bento-widgets";
 import { ConstructorStandingsWidget, DriverStandingsWidget, TitleFightWidget } from "./widgets/standings-widgets";
+import { GhostLapWidget } from "./widgets/ghost-lap-widget";
 import { RealWorldWidget } from "./widgets/real-world-widget";
 import { AskPitwallWidget, CatchUpWidget, ExploreWidget, RaceWeekWidget, TipsWidget } from "./widgets/misc-widgets";
 import type { WidgetProps } from "./widget-kit";
@@ -80,6 +81,12 @@ export const WIDGET_REGISTRY: Record<WidgetType, WidgetDefinition> = {
     description: "Where the next race is. Larger sizes add the map and the weekend.",
     icon: "route",
     Component: NextCircuitWidget,
+  },
+  "ghost-lap": {
+    title: "Ghost laps",
+    description: "The latest pole lap going round in real time, and the way in to drive against it.",
+    icon: "timer",
+    Component: GhostLapWidget,
   },
   "real-world": {
     title: "Real-world circuits",

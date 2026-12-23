@@ -1,0 +1,290 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
+
+import { usePrefersReducedMotion, useWebglSupported } from "@/components/track3d/use-track-geometry";
+import { track } from "@/lib/analytics";
+import { loadBest, saveBest } from "@/lib/ghost/bests";
+import { LapPlayer } from "@/lib/ghost/lap";
+import { decodeGhost, DEFAULT_INITIALS, encodeGhost, type GhostContext } from "@/lib/ghost/share";
+import { ghostUrl, type GhostManifestEntry, type GhostPayload } from "@/lib/ghost/types";
+import type { TrackSceneryPayload } from "@/lib/track-scenery";
+import { GhostAudio } from "./audio";
+import { DriveControls } from "./controls";
+import { DriveBriefing, Loading, PauseCard, TitleCard, Unavailable } from "./hud/cards";
+import { DriveHud } from "./hud/drive-hud";
+import { ResultCard } from "./hud/result-card";
+import { useEachFrame, useGhost } from "./hud/shared";
+import { nextCamera, WatchHud } from "./hud/watch-hud";
+import { GhostRuntime } from "./runtime";
+import { loadGhostScenery } from "./scenery";
+
+// three.js is most of a megabyte. The title appears without waiting for it.
+const GhostCanvas = dynamic(() => import("./scene/ghost-canvas"), { ssr: false });
+
+const COARSE = "(pointer: coarse)";
+const onPointerChange = (listener: () => void) => {
+  const query = window.matchMedia(COARSE);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+};
+/** Fingers rather than a mouse. */
+const useTouch = () => useSyncExternalStore(onPointerChange, () => window.matchMedia(COARSE).matches, () => false);
+
+interface Loaded {
+  runtime: GhostRuntime;
+  scenery: TrackSceneryPayload | null;
+}
+
+function contextOf(runtime: GhostRuntime): GhostContext {
+  const { payload } = runtime;
+  return {
+    season: payload.season, round: payload.round, pole: runtime.pole.player,
+    dt: payload.dt, ratios: payload.gearRatios, sectorLines: payload.sectorLines,
+  };
+}
+
+export default function GhostTheatre({ season, entry }: { season: number; entry: GhostManifestEntry }) {
+  const { round } = entry;
+  const webgl = useWebglSupported();
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!webgl) return;
+    const stop = new AbortController();
+    (async () => {
+      try {
+        const response = await fetch(ghostUrl(season, round), { signal: stop.signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const payload = (await response.json()) as GhostPayload;
+        const scenery = await loadGhostScenery(payload);
+        if (stop.signal.aborted) return;
+        const runtime = new GhostRuntime(payload);
+        const context = contextOf(runtime);
+        const stored = loadBest(season, round);
+        const best = stored ? decodeGhost(stored, context) : null;
+        if (best) runtime.setBest(best.lap, best.tag.assisted);
+        const sent = new URLSearchParams(window.location.hash.slice(1)).get("g");
+        const guest = sent ? decodeGhost(sent, context) : null;
+        if (guest) runtime.setGuest(guest.lap, guest.tag.initials === DEFAULT_INITIALS ? "GST" : guest.tag.initials);
+        if (process.env.NODE_ENV !== "production") (window as unknown as { __ghost: unknown }).__ghost = runtime;
+        setLoaded({ runtime, scenery });
+      } catch {
+        if (!stop.signal.aborted) setFailed(true);
+      }
+    })();
+    return () => stop.abort();
+  }, [webgl, season, round, attempt]);
+
+  // A friend's link opened over the same round changes nothing but the hash.
+  useEffect(() => {
+    const opened = () => {
+      if (!new URLSearchParams(window.location.hash.slice(1)).has("g")) return;
+      setLoaded(null);
+      setFailed(false);
+      setAttempt((n) => n + 1);
+    };
+    window.addEventListener("hashchange", opened);
+    return () => window.removeEventListener("hashchange", opened);
+  }, []);
+
+  let content;
+  if (webgl === false) {
+    content = (
+      <Unavailable entry={entry} title="This browser can’t draw 3D">
+        Ghost laps need WebGL, which is switched off or missing here. Another browser, or turning on hardware
+        acceleration, usually fixes it.
+      </Unavailable>
+    );
+  } else if (failed) {
+    content = (
+      <Unavailable entry={entry} title="The lap didn’t load" onRetry={() => { setFailed(false); setAttempt((n) => n + 1); }}>
+        The telemetry for this round could not be downloaded. Check the connection and try again.
+      </Unavailable>
+    );
+  } else if (!loaded) {
+    content = <Loading entry={entry} status="Fetching the telemetry" />;
+  } else {
+    content = <Stage key={`${season}-${round}`} entry={entry} {...loaded} />;
+  }
+  return <div className="fixed inset-0 overflow-hidden bg-background">{content}</div>;
+}
+
+function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry }) {
+  const state = useGhost(runtime);
+  const reducedMotion = usePrefersReducedMotion();
+  const touch = useTouch();
+  const [ready, setReady] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [briefing, setBriefing] = useState(false);
+  const [clean, setClean] = useState(false);
+  const audio = useMemo(() => new GhostAudio(), []);
+  const controls = useMemo(() => new DriveControls(touch), [touch]);
+  const saved = useRef(state.best);
+
+  const onReady = useCallback(() => setReady(true), []);
+  useEachFrame(runtime, (dt) => audio.update(runtime, dt));
+
+  useEffect(() => {
+    const visibility = () => (document.hidden ? audio.suspend() : audio.resume());
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      audio.dispose();
+    };
+  }, [audio]);
+
+  // Keep the lap the moment it is a best, so closing the tab does not lose it.
+  useEffect(() => {
+    const { best, bestAssisted } = state;
+    if (!best || best === saved.current) return;
+    saved.current = best;
+    const { payload } = runtime;
+    const player = new LapPlayer(best, payload.dt, payload.track.length_m, payload.gearRatios);
+    const code = encodeGhost(
+      { season: payload.season, round: payload.round, seconds: best.seconds, assisted: bestAssisted, initials: DEFAULT_INITIALS },
+      player,
+      runtime.pole.player,
+    );
+    if (code !== null) saveBest(payload.season, payload.round, code);
+  }, [state, runtime]);
+
+  useEffect(() => {
+    if (state.result) track("ghost_drive", { round: entry.round, position: state.result.grid.position });
+  }, [state.result, entry.round]);
+
+  const mute = useCallback(() => {
+    audio.start();
+    audio.setMuted(!muted);
+    setMuted(!muted);
+  }, [audio, muted]);
+
+  const watch = () => {
+    audio.start();
+    track("ghost_watch", { round: entry.round });
+    runtime.watch();
+  };
+  const drive = useCallback(() => {
+    audio.start();
+    setBriefing(false);
+    // A focused button would swallow the space bar, which is the brake.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    runtime.startDrive();
+  }, [audio, runtime]);
+  const pause = useCallback(() => runtime.set({ playing: false }), [runtime]);
+  const leave = useCallback(() => {
+    runtime.watch({
+      hero: runtime.pole.id,
+      visible: Array.from(new Set([...runtime.actors.slice(0, 3).map((actor) => actor.id), ...(runtime.guest ? [runtime.guest.id] : [])])),
+    });
+    runtime.set({ camera: "director", paint: "none" });
+  }, [runtime]);
+
+  const driving = state.mode === "countdown" || state.mode === "drive";
+  // Every frame, not every step of the car: a pad has to be able to unpause.
+  useEachFrame(runtime, () => {
+    if (driving) controls.poll();
+  });
+
+  // Behind a dialog nothing can be reached; once it closes, the keyboard goes
+  // back where it was, or to the controls if that button has gone.
+  const stage = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
+  const covered = briefing || (driving && !state.playing);
+  const brief = () => {
+    opener.current = document.activeElement;
+    setBriefing(true);
+  };
+  useEffect(() => {
+    if (covered || driving || document.activeElement !== document.body) return;
+    const back = opener.current;
+    opener.current = null;
+    if (back instanceof HTMLElement && back !== document.body && back.isConnected) back.focus({ preventScroll: true });
+    else if (state.mode !== "intro") stage.current?.focus({ preventScroll: true });
+  }, [covered, driving, state.mode]);
+
+  useEffect(() => {
+    if (!driving) return;
+    const letGo = runtime.takeWheel(controls.read);
+    const detach = controls.attach((action) => {
+      if (action === "recover") runtime.recover();
+      else if (action === "camera") nextCamera(runtime);
+      else if (action === "restart") drive();
+      else runtime.set({ playing: !runtime.state.playing });
+    });
+    return () => {
+      detach();
+      letGo();
+    };
+  }, [driving, controls, runtime, drive]);
+
+  useEffect(() => {
+    if (state.mode !== "watch" || briefing) return;
+    const keys = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const on = event.target instanceof HTMLElement ? event.target.closest("button, a, input") : null;
+      if (event.code === "Space" && !on) runtime.togglePlay();
+      else if (event.code === "ArrowLeft") runtime.seek(runtime.t - 1);
+      else if (event.code === "ArrowRight") runtime.seek(runtime.t + 1);
+      else if (event.code === "KeyC") nextCamera(runtime);
+      else if (event.code === "KeyM") mute();
+      else if (event.code === "KeyH") setClean((value) => !value);
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [state.mode, briefing, runtime, mute]);
+
+  return (
+    <>
+      <div ref={stage} tabIndex={-1} inert={covered} className="absolute inset-0 outline-none">
+        <div
+          className={`absolute inset-0 transition-opacity duration-1000 ${ready ? "opacity-100" : "opacity-0"}`}
+          role="img"
+          aria-label={`3D view of ${entry.circuitName} at night, with qualifying laps being replayed`}
+        >
+          <GhostCanvas
+            runtime={runtime}
+            scenery={scenery}
+            quality={touch ? "low" : "high"}
+            reducedMotion={reducedMotion}
+            onReady={onReady}
+          />
+        </div>
+        {!ready && <Loading entry={entry} status="Building the circuit" />}
+        {ready && state.mode === "intro" && (
+          <TitleCard runtime={runtime} entry={entry} muted={muted} onMute={() => setMuted(!muted)} onWatch={() => { audio.setMuted(muted); watch(); }} onDrive={() => { audio.setMuted(muted); brief(); }} />
+        )}
+        {state.mode === "watch" && !clean && (
+          <WatchHud runtime={runtime} muted={muted} onMute={mute} onDrive={() => { runtime.set({ playing: false }); brief(); }} />
+        )}
+        {driving && (
+          <DriveHud runtime={runtime} controls={controls} audio={audio} touch={touch} onPause={pause} />
+        )}
+      </div>
+      {driving && !state.playing && (
+        <PauseCard runtime={runtime} onResume={() => runtime.set({ playing: true })} onRestart={drive} onLeave={leave} />
+      )}
+      {state.mode === "result" && state.result && (
+        <div className="absolute inset-0 flex items-end justify-center bg-gradient-to-t from-[#0a0908]/60 to-transparent p-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:items-center sm:justify-end sm:bg-none sm:p-8">
+          <ResultCard runtime={runtime} result={state.result} onAgain={drive} />
+        </div>
+      )}
+      {briefing && (
+        <DriveBriefing
+          runtime={runtime}
+          touch={touch}
+          onStart={drive}
+          onBack={() => {
+            setBriefing(false);
+            if (state.mode === "watch") runtime.set({ playing: true });
+          }}
+        />
+      )}
+    </>
+  );
+}

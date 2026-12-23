@@ -16,6 +16,8 @@ import SectorBattlePanel from "@/components/sector-battle-panel";
 
 interface SessionTabsProps {
   race: Race;
+  /** This round's ghost lap page, if it has one. Offered on the qualifying tab. */
+  ghostHref?: string | null;
   results: RaceResult[];
   qualifyingResults: RaceResult[];
   sprintResults: RaceResult[];
@@ -75,6 +77,7 @@ function fmtInterval(r: RaceResult, isLeader: boolean) {
 
 export default function SessionTabs({
   race,
+  ghostHref = null,
   results,
   qualifyingResults,
   sprintResults,
@@ -180,6 +183,23 @@ export default function SessionTabs({
       {/* Non-Race Sessions */}
       {activeSession !== "Race" && (
         <>
+          {activeSession === "Qualifying" && ghostHref && (
+            <Link
+              href={ghostHref}
+              prefetch={false}
+              className="group mb-5 flex items-center justify-between gap-4 rounded-tile border border-primary/32 bg-primary-container/14 px-5 py-4 transition-transform duration-150 active:scale-[0.99]"
+            >
+              <span>
+                <span className="block text-[15px] font-semibold text-primary">Ride the pole lap in 3D, or drive against it</span>
+                <span className="mt-0.5 block text-[13px] font-medium text-warm-300">
+                  The top ten&rsquo;s best laps, side by side, from their own GPS and telemetry
+                </span>
+              </span>
+              <span className="material-symbols-outlined text-[20px] text-primary transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true">
+                arrow_forward
+              </span>
+            </Link>
+          )}
           {/* AI Recap only exists for Qualifying and Sprint (see
               session_recap.py's SESSION_FACT_BUILDERS) — Practice sessions
               aren't classified results in the same sense and have no recap. */}

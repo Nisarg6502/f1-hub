@@ -377,6 +377,7 @@ export default function RootLayout({
                     { href: "/drivers", label: "Drivers" },
                     { href: "/teams", label: "Teams" },
                     { href: "/circuits", label: "Circuits" },
+                    { href: "/ghost", label: "Ghost laps" },
                     { href: "/watch", label: "Watch" },
                     { href: "/history", label: "History" },
                   ]}
