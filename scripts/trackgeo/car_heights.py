@@ -37,15 +37,18 @@ def measured() -> dict:
     return json.loads(PATH.read_text(encoding="utf-8")) if PATH.exists() else {}
 
 
-def heights_for(payload: dict, lap: dict) -> np.ndarray:
-    """The measured height at each of the payload's samples, on its own datum."""
+def heights_for(payload: dict, lap: dict) -> np.ndarray | None:
+    """The measured height at each of the payload's samples, on its own datum.
+
+    None if the measured lap does not follow this layout.
+    """
     ring = np.stack([np.array(lap["e_dm"]), np.array(lap["n_dm"])], axis=1) / 10
     points = np.stack([np.array(payload["e_dm"]), np.array(payload["n_dm"])], axis=1) / 10
     s = arc(ring)
     expect = np.arange(len(points)) / len(points) * s[-1]
     at, offset = project(points, ring, expect, REACH_M)
     if np.percentile(np.abs(offset), 95) > MAX_OFFSET_M:
-        raise ValueError(f"{payload['id']}: the measured lap does not follow this layout")
+        return None
     up = np.array(lap["u_dm"]) / 10
     return elev.lowpass(np.interp(at, s, np.append(up, up[0])), 7)
 
@@ -58,6 +61,9 @@ def apply(payload: dict, spec) -> dict:
     spacing = payload["sample_spacing_m"]
     survey = np.array(payload["u_dm"]) / 10 + payload["z_ref_m"]
     z = heights_for(payload, lap)
+    if z is None:
+        print(f"{payload['id']}: the measured lap does not follow this layout, keeping satellite heights")
+        return payload
     # The feed's zero is arbitrary, so sea level still comes from the survey.
     z += np.median(survey - z)
     grad = elev.gradient(z, spacing)

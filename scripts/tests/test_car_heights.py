@@ -77,10 +77,10 @@ class TestApply(unittest.TestCase):
         with mock.patch.object(car_heights, "measured", return_value={}):
             self.assertIs(car_heights.apply(before, SPEC), before)
 
-    def test_refuses_a_different_layout(self):
+    def test_a_different_layout_keeps_the_survey(self):
         _, e, n = ring(700, radius=700.0)
-        with self.assertRaises(ValueError):
-            apply(lap(e_dm=e, n_dm=n), payload())
+        before = payload()
+        self.assertIs(apply(lap(e_dm=e, n_dm=n), before), before)
 
 
 if __name__ == "__main__":

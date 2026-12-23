@@ -32,6 +32,15 @@ describe("settleDem", () => {
     expect(ground[100 * SIZE + 195] - ground[100 * SIZE + 5]).toBeGreaterThan(45);
   });
 
+  it("keeps the ground under both of two legs side by side", () => {
+    const ground = new Float32Array(SIZE * SIZE).fill(8);
+    const out = Array.from({ length: 150 }, (_, k) => ({ px: 25 + k, py: 100, height: 4 }));
+    const back = Array.from({ length: 150 }, (_, k) => ({ px: 174 - k, py: 103, height: 12 }));
+    settleDem(ground, SIZE, SIZE, METRES, [...out, ...back]);
+    expect(ground[100 * SIZE + 100]).toBeCloseTo(4, 3);
+    expect(ground[103 * SIZE + 100]).toBeCloseTo(12, 3);
+  });
+
   it("gives the ground to the lower road where two cross", () => {
     const ground = new Float32Array(SIZE * SIZE).fill(8);
     const across = Array.from({ length: 150 }, (_, k) => ({ px: 25 + k, py: 100, height: 4 }));

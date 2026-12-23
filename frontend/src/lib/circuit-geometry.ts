@@ -205,7 +205,6 @@ export function listTrackGeometryIds(): string[] {
 /** Human-readable label for the confidence badge. */
 export function describeConfidence(stats: TrackElevationStats): string {
   const dataset = stats.source;
-  if (stats.measured) return `Height measured by the cars · ${dataset}`;
   if (stats.confidence === "curated") return `Profile curated · ${dataset}`;
   return `${dataset} · confidence ${stats.confidence}`;
 }

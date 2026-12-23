@@ -135,7 +135,16 @@ export default async function CircuitDetailPage({ params }: PageProps) {
         >
           bacinger/f1-circuits
         </a>{" "}
-        (MIT). Elevation sampled from{" "}
+        (MIT). Road height from the cars&apos; own positions, via{" "}
+        <a
+          href="https://openf1.org"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline hover:text-warm-300"
+        >
+          OpenF1
+        </a>
+        . Sea level and the surrounding land from{" "}
         <a
           href="https://www.opentopodata.org/"
           target="_blank"

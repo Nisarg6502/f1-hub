@@ -15,6 +15,8 @@ const CELL_M = 32;
 /** Level with the road this far out, then easing to open ground. */
 const LEVEL_M = 16;
 const EASE_M = 90;
+/** How far from where the circuit crosses itself the upper road is a bridge. */
+const BRIDGE_M = 45;
 
 export interface RoadPoint {
   /** Position in the height grid, in pixels. */
@@ -42,6 +44,25 @@ function extreme(grid: Float32Array, nx: number, ny: number, half: number, pick:
     return out;
   };
   return pass(pass(grid, 1, nx, ny, nx), nx, ny, nx, 1);
+}
+
+/** Where the lap passes over or under itself. */
+function findCrossings(road: readonly RoadPoint[]): RoadPoint[] {
+  const side = (a: RoadPoint, b: RoadPoint, p: RoadPoint) =>
+    (b.px - a.px) * (p.py - a.py) - (b.py - a.py) * (p.px - a.px);
+  const found: RoadPoint[] = [];
+  const count = road.length;
+  for (let i = 0; i < count; i += 1) {
+    const a = road[i];
+    const b = road[(i + 1) % count];
+    for (let j = i + 2; j < count; j += 1) {
+      const c = road[j];
+      const d = road[(j + 1) % count];
+      if (Math.abs(a.height - c.height) <= 3) continue;
+      if (side(a, b, c) * side(a, b, d) <= 0 && side(c, d, a) * side(c, d, b) <= 0) found.push(a);
+    }
+  }
+  return found;
 }
 
 /** Changes `heights` in place. */
@@ -97,17 +118,25 @@ export function settleDem(
     );
   };
 
-  const step = Math.max(1, Math.floor(road.length / 300));
-  const posts = road.filter((_, k) => k % step === 0).map((p) => ({ ...p, error: p.height - at(p.px, p.py) }));
+  // Typed arrays and a square root, not `** 1.5`: this is the hot loop, and it
+  // runs on the main thread while the page is opening.
+  const step = Math.max(1, Math.floor(road.length / 150));
+  const posts = road.filter((_, k) => k % step === 0);
+  const postX = Float64Array.from(posts, (p) => p.px);
+  const postY = Float64Array.from(posts, (p) => p.py);
+  const error = Float64Array.from(posts, (p) => p.height - at(p.px, p.py));
   const soften = (60 / metresPerPixel) ** 2;
   const moved = bare.slice();
   for (let j = 0; j < ny; j += 1) {
     for (let i = 0; i < nx; i += 1) {
       let sum = 0;
       let total = 0;
-      for (const post of posts) {
-        const weight = 1 / (soften + (post.px - i * cell) ** 2 + (post.py - j * cell) ** 2) ** 1.5;
-        sum += post.error * weight;
+      for (let k = 0; k < error.length; k += 1) {
+        const dx = postX[k] - i * cell;
+        const dy = postY[k] - j * cell;
+        const square = soften + dx * dx + dy * dy;
+        const weight = 1 / (square * Math.sqrt(square));
+        sum += error[k] * weight;
         total += weight;
       }
       moved[j * nx + i] += sum / total;
@@ -116,7 +145,12 @@ export function settleDem(
   bare = moved;
 
   // Nearest road to each pixel. Where the circuit crosses itself the lower road
-  // keeps the ground and the upper one is the bridge.
+  // keeps the ground and the upper one is the bridge. Two legs running side by
+  // side at different heights, as at Monaco, are not a crossing: each keeps the
+  // ground nearest to it.
+  const crossings = findCrossings(road);
+  const bridged = (x: number, y: number) =>
+    crossings.some((p) => Math.hypot(p.px - x, p.py - y) < BRIDGE_M / metresPerPixel);
   const reach = EASE_M / metresPerPixel;
   const level = LEVEL_M / metresPerPixel;
   const near = new Float32Array(width * height).fill(Infinity);
@@ -128,7 +162,11 @@ export function settleDem(
       for (let x = Math.max(0, Math.ceil(post.px - reach)); x <= x1; x += 1) {
         const distance = Math.hypot(x - post.px, y - post.py);
         const k = y * width + x;
-        const bridge = distance < level && near[k] < level && Math.abs(post.height - target[k]) > 3;
+        const bridge =
+          distance < level &&
+          near[k] < level &&
+          Math.abs(post.height - target[k]) > 3 &&
+          bridged(x, y);
         if (bridge ? post.height < target[k] : distance < near[k]) {
           near[k] = distance;
           target[k] = post.height;
