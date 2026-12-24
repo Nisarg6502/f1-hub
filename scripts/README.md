@@ -520,6 +520,26 @@ Things worth knowing before changing it:
 - The home page clip is a recording of the real thing:
   `node frontend/scripts/record-ghost-lap.mjs`.
 
+### When the wings open (`build_ghost_wings.py`)
+
+2026 has no DRS, and no feed says when a wing moves. The FIA's circuit map for
+each event (page 2 of the "Circuit Map" PDF on that event's page at fia.com)
+draws the Straight Mode zones on the road. Save each one as `<round>.pdf`, two
+digits, in a folder of its own, then:
+
+```bash
+pip install pymupdf numpy
+python scripts/build_ghost_wings.py --maps <folder> --only 24            # look first
+python scripts/build_ghost_wings.py --maps <folder> --only 24 --write
+cd frontend && npx vitest run src/lib/ghost/wings.test.ts
+```
+
+It should report a fit of a metre or two, and as many zones as the table at the
+bottom of the map. The test then checks them against the drivers: everybody
+should be flat out where a zone starts. If race control declared low grip before
+the laps were set, add the round to `SLIPPERY`. A re-bake of the laps keeps the
+zones as long as the road has not changed length.
+
 ## Golden-set curation (CP69)
 
 `curate_goldens.py` mines LangSmith thumbs-down feedback (CP69's `POST

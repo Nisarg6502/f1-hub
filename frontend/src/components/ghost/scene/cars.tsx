@@ -24,13 +24,15 @@ import { emptyPose } from "@/lib/ghost/road";
 import type { Actor, GhostRuntime } from "../runtime";
 import { AIR, MATHS, type AirUniforms } from "./air";
 import { carMaterial } from "./car-material";
-import { buildCarBody, buildWheel, WHEEL_RADIUS, WHEELS } from "./car-model";
+import { buildCarBody, buildFrontFlaps, buildRearFlap, buildWheel, FLAPS, WHEEL_RADIUS, WHEELS } from "./car-model";
 import { liverySheet } from "./livery";
 import { REFLECTED_MASK } from "./mirror";
 import { beaconAt } from "./wake";
 
 interface Parts {
   body: BufferGeometry;
+  front: BufferGeometry;
+  rear: BufferGeometry;
   wheel: BufferGeometry;
   shade: BufferGeometry;
 }
@@ -45,6 +47,8 @@ export default function Cars({ runtime, ids, air, fine }: {
   const parts = useMemo<Parts>(
     () => ({
       body: buildCarBody(),
+      front: buildFrontFlaps(),
+      rear: buildRearFlap(),
       wheel: buildWheel(),
       shade: new PlaneGeometry(3.4, 7.2).rotateX(-Math.PI / 2),
     }),
@@ -123,6 +127,7 @@ function Car({ runtime, id, parts, air, shade, fine, standings }: {
 }) {
   const root = useRef<Group>(null);
   const bodies = useRef<(Mesh | null)[]>([]);
+  const flaps = useRef<(Group | null)[]>([]);
   const wheels = useRef<(Group | null)[]>([]);
   const actor = runtime.find(id);
   const paint = actor?.paint ?? "#c8c8c8";
@@ -195,6 +200,11 @@ function Car({ runtime, id, parts, air, shade, fine, standings }: {
       else mesh.castShadow = solid > 0.6;
     };
     bodies.current.forEach((mesh, i) => mesh && stack(mesh, i > 0));
+    flaps.current.forEach((flap, i) => {
+      if (!flap) return;
+      flap.rotation.x = -FLAPS[i].swing * frame[FLAPS[i].wing];
+      flap.children.forEach((child, k) => stack(child, k > 0));
+    });
     wheels.current.forEach((wheel, i) => {
       if (!wheel) return;
       wheel.rotation.y = WHEELS[i].steers ? -frame.steer : 0;
@@ -228,6 +238,20 @@ function Car({ runtime, id, parts, air, shade, fine, standings }: {
             layers-mask={REFLECTED_MASK}
             receiveShadow
           />
+        ))}
+        {FLAPS.map(({ wing, y, z }, i) => (
+          <group
+            key={wing}
+            position={[0, y, z]}
+            ref={(node) => {
+              flaps.current[i] = node;
+            }}
+          >
+            {/* Kept in the car's own measurements, so its paint lines up with the rest. */}
+            {[car.material, car.solid].map((material, k) => (
+              <mesh key={k} geometry={parts[wing]} material={material} position={[0, -y, -z]} layers-mask={REFLECTED_MASK} receiveShadow />
+            ))}
+          </group>
         ))}
         {WHEELS.map((spot, i) => (
           <group

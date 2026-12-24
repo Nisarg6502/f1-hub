@@ -407,6 +407,17 @@ def manifest_entry(payload: dict) -> dict:
     }
 
 
+def keep_wings(payload: dict, path: Path) -> dict:
+    """Carry the wing zones over a re-bake; `build_ghost_wings.py` puts them there."""
+    if not path.exists():
+        return payload
+    old = json.loads(path.read_text(encoding="utf-8"))
+    # They are in metres round the lap, so a road of another length has other zones.
+    if old.get("wings") and abs(old["track"]["length_m"] - payload["track"]["length_m"]) < 1:
+        payload["wings"] = old["wings"]
+    return payload
+
+
 def refresh_conditions(year: int, round_no: int, write: bool = True) -> dict | None:
     """Rewrite only the conditions of a round that is already baked."""
     path = OUT_DIR / str(year) / f"{round_no}.json"
@@ -464,9 +475,9 @@ def main() -> int:
             failed += 1
             print(f"R{round_no:02d} REJECTED {error}")
             continue
-        text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        path = OUT_DIR / str(args.year) / f"{round_no}.json"
+        text = json.dumps(keep_wings(payload, path), separators=(",", ":"), ensure_ascii=False)
         if not args.no_write:
-            path = OUT_DIR / str(args.year) / f"{round_no}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8", newline="\n")
             entries[round_no] = manifest_entry(payload)

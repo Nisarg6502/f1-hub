@@ -426,6 +426,40 @@ function floor(): BufferGeometry[] {
 }
 
 /** Everything that moves as one with the chassis. */
+const rearPlane = (z: number, y: number, chord: number, tilt: number) =>
+  [-0.5, -0.3, 0, 0.3, 0.5].map((x) => ({
+    x, z: z + 0.015 * (1 - (x / 0.5) ** 2), y: y - 0.024 * (1 - (x / 0.5) ** 2), chord, tilt,
+  }));
+
+const halfWing = (side: 1 | -1, z: number, y: number, chord: number, tilt: number, inner: number) =>
+  wing([inner, 0.3, 0.5, 0.7, 0.875].map((x) => {
+    const out = x / 0.875;
+    return {
+      x: side * x, z: z - 0.125 * out ** 2, y: y - 0.018 * Math.sin(out * Math.PI) + 0.018 * (1 - out),
+      chord: chord * (1.08 - 0.22 * out ** 2), tilt: tilt * (1 - 0.24 * out ** 3),
+    };
+  }).sort((a, b) => a.x - b.x), 0.085, 0.1, 18);
+
+/**
+ * The parts of each wing that lie flat on a straight: where they turn about, and
+ * how far. The rear pair turns as one, about a line in its back half, as the
+ * rules have it (C3.11.6); the front ones drop at the back.
+ */
+export const FLAPS: { wing: "front" | "rear"; y: number; z: number; swing: number }[] = [
+  { wing: "front", y: 0.158, z: 2.44, swing: 0.37 },
+  { wing: "rear", y: 0.965, z: -2.445, swing: 0.62 },
+];
+
+export const buildFrontFlaps = (): BufferGeometry => finish(([1, -1] as const).flatMap((side) => [
+  { geometry: halfWing(side, 2.505, 0.145, 0.175, 0.34, 0.115), part: PART.accent },
+  { geometry: halfWing(side, 2.36, 0.205, 0.15, 0.56, 0.115), part: PART.paint },
+]));
+
+export const buildRearFlap = (): BufferGeometry => finish([
+  { geometry: wing(rearPlane(-2.335, 0.878, 0.12, 0.5), 0.09, 0.08, 20), part: PART.accent },
+  { geometry: wing(rearPlane(-2.42, 0.93, 0.105, 0.86), 0.08, 0.06, 20), part: PART.paint },
+]);
+
 export function buildCarBody(): BufferGeometry {
   const parts: { geometry: BufferGeometry; part: Part }[] = [];
   const add = (part: Part, ...geometries: BufferGeometry[]) =>
@@ -493,7 +527,7 @@ export function buildCarBody(): BufferGeometry {
     add(PART.carbon, plate([[-1.42, 0.06], [-1.5, 0.12], [-2.06, 0.275], [-2.06, 0.11]], x, 0.009, 0.02));
   }
 
-  // Front wing: three elements, dipping under the nose, between shaped endplates.
+  // Front wing: the fixed part of it, dipping under the nose, between shaped endplates.
   const front = (z: number, y: number, chord: number, tilt: number, inner: number) =>
     [-0.875, -0.62, -0.32, -inner, 0, inner, 0.32, 0.62, 0.875].map((x) => {
       const out = Math.abs(x) / 0.875;
@@ -503,17 +537,7 @@ export function buildCarBody(): BufferGeometry {
         chord: chord * (1 - 0.14 * out ** 3), tilt: tilt * (1 - 0.5 * hub) * (1 - 0.22 * out ** 4),
       };
     });
-  const halfWing = (side: 1 | -1, z: number, y: number, chord: number, tilt: number, inner: number) =>
-    wing([inner, 0.3, 0.5, 0.7, 0.875].map((x) => {
-      const out = x / 0.875;
-      return {
-        x: side * x, z: z - 0.125 * out ** 2, y: y - 0.018 * Math.sin(out * Math.PI) + 0.018 * (1 - out),
-        chord: chord * (1.08 - 0.22 * out ** 2), tilt: tilt * (1 - 0.24 * out ** 3),
-      };
-    }).sort((a, b) => a.x - b.x), 0.085, 0.1, 18);
   add(PART.paint, wing(front(2.74, 0.098, 0.27, 0.1, 0.16), 0.09, 0.07, 44));
-  add(PART.accent, ...both((side) => halfWing(side, 2.505, 0.145, 0.175, 0.34, 0.115)));
-  add(PART.paint, ...both((side) => halfWing(side, 2.36, 0.205, 0.15, 0.56, 0.115)));
   add(PART.carbon, ...both((side) => {
     const pylon = plate([[2.62, 0.105], [2.56, 0.205], [2.4, 0.22], [2.44, 0.105]], side * 0.072, 0.012, 0.02);
     return pylon;
@@ -528,14 +552,8 @@ export function buildCarBody(): BufferGeometry {
     { x: side > 0 ? 0.975 : -0.885, z: 2.42, y: 0.17, chord: 0.2, tilt: 0.35 },
   ], 0.06, 0.05, 3)));
 
-  // Rear wing: three elements, swan-neck pylons, and the lights in its endplates.
-  const rear = (z: number, y: number, chord: number, tilt: number) =>
-    [-0.5, -0.3, 0, 0.3, 0.5].map((x) => ({
-      x, z: z + 0.015 * (1 - (x / 0.5) ** 2), y: y - 0.024 * (1 - (x / 0.5) ** 2), chord, tilt,
-    }));
-  add(PART.paint, wing(rear(-2.12, 0.842, 0.25, 0.14), 0.1, 0.11, 20));
-  add(PART.accent, wing(rear(-2.335, 0.878, 0.12, 0.5), 0.09, 0.08, 20));
-  add(PART.paint, wing(rear(-2.42, 0.93, 0.105, 0.86), 0.08, 0.06, 20));
+  // Rear wing: the fixed part of it, swan-neck pylons, and the lights in its endplates.
+  add(PART.paint, wing(rearPlane(-2.12, 0.842, 0.25, 0.14), 0.1, 0.11, 20));
   add(PART.paint, ...both((side) => plate(
     [[-2.03, 0.9], [-2.12, 0.965], [-2.53, 0.965], [-2.55, 0.72], [-2.43, 0.44], [-2.2, 0.4], [-2.12, 0.66]],
     side * 0.507, 0.012, 0.06,

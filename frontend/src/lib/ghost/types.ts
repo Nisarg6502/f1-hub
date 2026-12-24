@@ -8,6 +8,7 @@
 
 import type { TrackTerrain } from "@/lib/circuit-geometry";
 import type { GhostConditions } from "./conditions";
+import type { WingZones } from "./wings";
 
 export interface GhostTrack {
   id: string;
@@ -84,6 +85,11 @@ export interface GhostPayload {
   sectorLines: [number, number] | null;
   /** The light and the weather when the pole lap began. */
   conditions?: GhostConditions;
+  /**
+   * Where the wings may lie flat, from the FIA's circuit map by
+   * `scripts/build_ghost_wings.py`. Missing or null where that is not known.
+   */
+  wings?: WingZones | null;
   /** rpm per km/h, by gear. */
   gearRatios: Record<string, number>;
   track: GhostTrack;

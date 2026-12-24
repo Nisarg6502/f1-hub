@@ -123,6 +123,7 @@ export function TitleCard({
               {pole.given} {pole.family}&rsquo;s pole lap, <span className="tabular-nums text-warm-100">{formatLap(pole.seconds)}</span>,{" "}
               {isRaining(runtime.conditions, "real") && "set in the rain, "}
               with the rest of qualifying on the road beside it. <Provenance laps={runtime.payload.laps} />
+              {runtime.hasWingZones && " No feed says when the wings move, so they open where the FIA\u2019s map allows it and the driver is flat out."}
             </>
           )}
           {pretend && ` ${pretend}: the times are real.`}
