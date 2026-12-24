@@ -347,6 +347,8 @@ function buildStrip(
   b: (i: number) => StripPoint,
   keep: (i: number) => boolean,
   stride = 1,
+  /** Two numbers per row for the material: how wide it is, and what sort. */
+  span?: (i: number) => [number, number],
 ): BufferGeometry {
   const rows: number[] = [];
   for (let i = 0; i < road.count; i += stride) rows.push(i);
@@ -354,9 +356,11 @@ function buildStrip(
   const positions = new Float32Array(rows.length * 2 * 3);
   const dist = new Float32Array(rows.length * 2);
   const edge = new Float32Array(rows.length * 2);
+  const spans = span ? new Float32Array(rows.length * 4) : null;
   const indices: number[] = [];
   rows.forEach((full, row) => {
     const i = full % road.count;
+    if (spans) spans.set([...span!(i), ...span!(i)], row * 4);
     [a(i), b(i)].forEach((point, k) => {
       const v = row * 2 + k;
       for (let axis = 0; axis < 3; axis += 1) {
@@ -377,6 +381,7 @@ function buildStrip(
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
   geometry.setAttribute("aDist", new BufferAttribute(dist, 1));
   geometry.setAttribute("aEdge", new BufferAttribute(edge, 1));
+  if (spans) geometry.setAttribute("aSpan", new BufferAttribute(spans, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
@@ -417,12 +422,6 @@ export function buildKerbs(road: Road): BufferGeometry[] {
   });
 }
 
-export interface BarrierSet {
-  walls: BufferGeometry[];
-  /** The light strip along the top of each wall. */
-  strips: BufferGeometry[];
-}
-
 /** Where there is room for something `lat` metres out, on one side. */
 function clearance(road: Road, field: RoadField, side: -1 | 1, gap: number): Uint8Array {
   const half = side === -1 ? road.halfLeft : road.halfRight;
@@ -439,33 +438,61 @@ function clearance(road: Road, field: RoadField, side: -1 | 1, gap: number): Uin
 }
 
 /** Barriers both sides, left out where they would stand on another piece of road. */
-export function buildBarriers(road: Road, field: RoadField, gap: number, height: number): BarrierSet {
-  const walls: BufferGeometry[] = [];
-  const strips: BufferGeometry[] = [];
+export function buildBarriers(road: Road, field: RoadField, gap: number, height: number): BufferGeometry[] {
+  return ([-1, 1] as const).map((side) => {
+    const half = side === -1 ? road.halfLeft : road.halfRight;
+    const clear = clearance(road, field, side, gap);
+    return buildStrip(
+      road,
+      (i) => ({ lat: side * (half[i] + gap), up: -1.2 }),
+      (i) => ({ lat: side * (half[i] + gap), up: height }),
+      (i) => clear[i] === 1,
+      2,
+      () => [height + 1.2, side],
+    );
+  });
+}
+
+export const FENCE_HEIGHT = 2.9;
+
+/** Tell the skyline about both barriers, `height` tall. */
+export function raiseBarriers(skyline: Skyline, road: Road, field: RoadField, gap: number, height: number) {
   for (const side of [-1, 1] as const) {
     const half = side === -1 ? road.halfLeft : road.halfRight;
     const clear = clearance(road, field, side, gap);
-    const keep = (i: number) => clear[i] === 1;
-    walls.push(
-      buildStrip(
-        road,
-        (i) => ({ lat: side * (half[i] + gap), up: -1.2 }),
-        (i) => ({ lat: side * (half[i] + gap), up: height }),
-        keep,
-        2,
-      ),
-    );
-    strips.push(
-      buildStrip(
-        road,
-        (i) => ({ lat: side * (half[i] + gap - 0.02), up: height - 0.06 }),
-        (i) => ({ lat: side * (half[i] + gap - 0.02), up: height + 0.1 }),
-        keep,
-        2,
-      ),
-    );
+    for (let i = 0; i < road.count; i += 1) {
+      if (!clear[i]) continue;
+      const lat = side * (half[i] + gap);
+      const x = road.center[i * 3] + road.right[i * 3] * lat, z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
+      for (let along = 0; along < road.spacing; along += 1.5) {
+        skyline.addRail(x + road.tangent[i * 3] * along, z + road.tangent[i * 3 + 2] * along, road.center[i * 3 + 1] + height);
+      }
+    }
   }
-  return { walls, strips };
+}
+
+/** Catch fencing on top of the barrier: all round a street circuit, else where people sit. */
+export function buildFences(
+  road: Road, field: RoadField, gap: number, height: number, near: readonly Placement[] | null,
+): BufferGeometry[] {
+  const wanted = new Uint8Array(road.count).fill(near ? 0 : 1);
+  const reach = Math.round((STAND_LENGTH * 0.7) / road.spacing);
+  near?.forEach(({ s }) => {
+    const at = road.indexAt(s);
+    for (let k = -reach; k <= reach; k += 1) wanted[(at + k + road.count) % road.count] = 1;
+  });
+  return ([-1, 1] as const).map((side) => {
+    const half = side === -1 ? road.halfLeft : road.halfRight;
+    const clear = clearance(road, field, side, gap);
+    return buildStrip(
+      road,
+      (i) => ({ lat: side * (half[i] + gap + 0.05), up: height }),
+      (i) => ({ lat: side * (half[i] + gap + 0.05), up: height + FENCE_HEIGHT }),
+      (i) => clear[i] === 1 && wanted[i] === 1,
+      2,
+      () => [FENCE_HEIGHT, side],
+    );
+  });
 }
 
 /**
@@ -479,12 +506,18 @@ export function buildVerges(road: Road, field: RoadField, gap: number): BufferGe
     const half = side === -1 ? road.halfLeft : road.halfRight;
     const clear = clearance(road, field, side, gap);
     const width = (i: number) => (clear[i] === 1 ? gap + 0.5 : Math.min(gap, 2.2));
+    // Gravel lies where a car that misses the corner would end up.
+    const tight = new Uint8Array(road.count);
+    for (let i = 0; i < road.count; i += 1) if (road.curvature[i] * side < -0.0065) tight[i] = 1;
+    const metres = (m: number) => Math.round(m / road.spacing);
+    const trap = dilate(tight, metres(26), metres(44));
     return buildStrip(
       road,
       (i) => ({ lat: side * (half[i] - 0.1), up: -0.03 }),
       (i) => ({ lat: side * (half[i] + width(i)), up: -0.05 }),
       () => true,
       2,
+      (i) => [width(i) + 0.1, trap[i]],
     );
   });
 }
@@ -568,6 +601,15 @@ export function brakingZones(pole: LapPlayer, count: number): { from: number; ap
 }
 
 export const STAND_LENGTH = 34;
+export const STAND_DEPTH = 15;
+export const STAND_HEIGHT = 17;
+
+/** Which side of the start straight the pits are on: the inside of the lap. */
+export function pitSide(road: Road): -1 | 1 {
+  let turned = 0;
+  for (let i = 0; i < road.count; i += 1) turned += road.curvature[i];
+  return turned > 0 ? 1 : -1;
+}
 
 /** Grandstands: along the start straight, and looking into the big stops. */
 export function placeStands(
@@ -576,8 +618,9 @@ export function placeStands(
   ground: Ground,
   gap: number,
   pole: LapPlayer,
-): Placement[] {
-  const out: Placement[] = [];
+): (Placement & { pits: boolean })[] {
+  const out: (Placement & { pits: boolean })[] = [];
+  const inside = pitSide(road);
   const spots: { s: number; side: -1 | 1 }[] = [];
   for (let s = -230; s <= 160; s += STAND_LENGTH + 3) {
     spots.push({ s, side: 1 }, { s, side: -1 });
@@ -592,18 +635,19 @@ export function placeStands(
   for (const spot of spots) {
     const i = road.indexAt(spot.s);
     const half = spot.side === 1 ? road.halfRight[i] : road.halfLeft[i];
-    const lat = spot.side * (half + gap + 9);
+    const lat = spot.side * (half + gap + 4);
     if (Math.abs(road.curvature[i]) > 0.012) continue;
     const x = road.center[i * 3] + road.right[i * 3] * lat;
     const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
     if (field.otherRoad(x, z, i) < 30) continue;
-    if (field.near(x, z).distance < half + gap + 6) continue;
+    if (field.near(x, z).distance < half + gap + 2.5) continue;
     const spotAt = new Vector3(x, 0, z);
     if (taken.some((other) => other.distanceTo(spotAt) < STAND_LENGTH)) continue;
     taken.push(spotAt);
     const y = Math.max(ground.heightAt(x, z), road.center[i * 3 + 1] - 1);
     out.push({
       matrix: facing(x, y, z, -road.right[i * 3] * spot.side, -road.right[i * 3 + 2] * spot.side),
+      pits: spot.side === inside && spot.s >= -230 && spot.s <= 160,
       s: ((spot.s % road.length) + road.length) % road.length,
     });
   }
@@ -894,21 +938,29 @@ export function buildCity(
 /* ------------------------------------------------------------------ */
 
 const SKY_CELL_M = 5;
+const RAIL_CELL_M = 2;
 
 /** A coarse map of how tall things are, for asking whether A can see B. */
 export class Skyline {
   private readonly tops = new Map<number, number>();
+  /** Barriers and fences: too thin for the coarse map, too solid to see through. */
+  private readonly rails = new Map<number, number>();
 
   constructor(private readonly ground: Ground) {}
 
-  private key(x: number, z: number): number {
-    return (Math.floor(x / SKY_CELL_M) + 8192) * 16384 + (Math.floor(z / SKY_CELL_M) + 8192);
+  private key(x: number, z: number, cell = SKY_CELL_M): number {
+    return (Math.floor(x / cell) + 8192) * 16384 + (Math.floor(z / cell) + 8192);
   }
 
   private raise(x: number, z: number, top: number) {
     const key = this.key(x, z);
     const now = this.tops.get(key);
     if (now === undefined || now < top) this.tops.set(key, top);
+  }
+
+  addRail(x: number, z: number, top: number) {
+    const key = this.key(x, z, RAIL_CELL_M);
+    this.rails.set(key, Math.max(top, this.rails.get(key) ?? -Infinity));
   }
 
   addDisc(x: number, z: number, radius: number, top: number) {
@@ -945,8 +997,8 @@ export class Skyline {
   addStand(matrix: Matrix4) {
     const at = new Vector3();
     for (let x = -STAND_LENGTH / 2; x <= STAND_LENGTH / 2; x += 4) {
-      for (let z = 0; z >= -12; z -= 4) {
-        at.set(x, 12, z).applyMatrix4(matrix);
+      for (let z = 1; z >= -STAND_DEPTH; z -= 4) {
+        at.set(x, STAND_HEIGHT + 1, z).applyMatrix4(matrix);
         this.raise(at.x, at.z, at.y);
       }
     }
@@ -966,6 +1018,12 @@ export class Skyline {
       const z = az + (bz - az) * u;
       if (y < this.ground.heightAt(x, z) + 0.45 || y < this.topAt(x, z)) return false;
     }
+    // The barrier the camera itself stands at does not count.
+    for (let far = 5; far < distance - 2; far += RAIL_CELL_M * 0.8) {
+      const u = far / distance;
+      const top = this.rails.get(this.key(ax + (bx - ax) * u, az + (bz - az) * u, RAIL_CELL_M));
+      if (top !== undefined && ay + (by - ay) * u < top + 0.15) return false;
+    }
     return true;
   }
 }
@@ -976,6 +1034,12 @@ export interface TvShot {
   to: number;
   /** Null where nowhere beside the road has a clean view. */
   camera: { x: number; y: number; z: number } | null;
+}
+
+/** Leave out whatever stands close enough to a camera to fill its picture. */
+export function clearOf<T extends Placement>(things: readonly T[], shots: readonly TvShot[], reach: number): T[] {
+  return things.filter(({ matrix: { elements: at } }) =>
+    shots.every(({ camera }) => !camera || Math.hypot(camera.x - at[12], camera.z - at[14]) > reach));
 }
 
 /** Fell whatever grows close enough to a camera to fill its picture. */
@@ -1014,7 +1078,8 @@ export function planShots(
     const i = road.indexAt(s);
     for (const side of [-1, 1] as const) {
       const half = side === 1 ? road.halfRight[i] : road.halfLeft[i];
-      const lat = side * (half + gap + 1.2);
+      // In front of the fence, looking over the barrier.
+      const lat = side * (half + gap - 0.15);
       if (road.curvature[i] * lat > 0.8) continue;
       const x = road.center[i * 3] + road.right[i * 3] * lat;
       const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;

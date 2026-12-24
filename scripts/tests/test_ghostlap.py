@@ -12,12 +12,13 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from ghostlap import align, fetch, repair, road  # noqa: E402
+from ghostlap import align, conditions, fetch, repair, road  # noqa: E402
 from ghostlap.motion import RawLap  # noqa: E402
 
 
@@ -209,6 +210,36 @@ class Heights(unittest.TestCase):
         out = road.settle_terrain(terrain, centre, np.full(800, 25.0))
         self.assertEqual({250}, set(out["u_dm"]))
         self.assertEqual(200, terrain["u_dm"][0])
+
+
+class ConditionsTest(unittest.TestCase):
+    """Where the sun was, and whether the road was wet."""
+
+    def test_sun_is_overhead_at_the_equator_at_equinox_noon(self):
+        # Solar noon at Greenwich on this equinox is 12:07 UTC.
+        _, up = conditions.sun_position(datetime(2026, 3, 20, 12, 7, tzinfo=timezone.utc), 0.0, 0.0)
+        self.assertGreater(up, 89.0)
+
+    def test_sun_is_due_south_at_noon_in_the_north_and_west_by_evening(self):
+        noon = datetime(2026, 6, 21, 12, 2, tzinfo=timezone.utc)
+        bearing, up = conditions.sun_position(noon, 51.48, 0.0)
+        self.assertAlmostEqual(bearing, 180.0, delta=1.5)
+        self.assertAlmostEqual(up, 90 - 51.48 + 23.44, delta=0.2)
+        bearing, _ = conditions.sun_position(noon + timedelta(hours=6), 51.48, 0.0)
+        self.assertTrue(260 < bearing < 300, bearing)
+
+    def test_sun_is_down_at_night(self):
+        _, up = conditions.sun_position(datetime(2026, 6, 21, 0, 0, tzinfo=timezone.utc), 1.29, 0.0)
+        self.assertLess(up, -40)
+
+    def test_tyres_settle_whether_it_was_wet(self):
+        when = datetime(2026, 6, 21, 14, 0, tzinfo=timezone.utc)
+        shower = [{"date": (when - timedelta(minutes=10)).isoformat(), "rainfall": 1}]
+        self.assertTrue(conditions.is_wet([], when, "INTERMEDIATE"))
+        self.assertFalse(conditions.is_wet(shower, when, "SOFT"))
+        self.assertTrue(conditions.is_wet(shower, when, None))
+        long_ago = [{"date": (when - timedelta(hours=2)).isoformat(), "rainfall": 1}]
+        self.assertFalse(conditions.is_wet(long_ago, when, None))
 
 
 if __name__ == "__main__":

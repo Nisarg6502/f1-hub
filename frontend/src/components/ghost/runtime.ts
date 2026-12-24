@@ -11,6 +11,7 @@
 import { Matrix4, type PerspectiveCamera } from "three";
 
 import { getTeamColor } from "@/lib/team-colors";
+import { FINE, isWet, type GhostConditions, type WeatherChoice } from "@/lib/ghost/conditions";
 import { emptySample, LapPlayer, type LapSample } from "@/lib/ghost/lap";
 import {
   autopilot,
@@ -30,6 +31,12 @@ import { LapRecorder, slotOnGrid, type GridResult } from "@/lib/ghost/result";
 import { emptyPose, Road, type RoadPose } from "@/lib/ghost/road";
 import type { GhostLap, GhostPayload } from "@/lib/ghost/types";
 import type { RoadPaint } from "./scene/materials";
+
+/** How many of the five reds are on, `t` seconds before (negative) the line. */
+export function lightsLit(t: number): number {
+  if (t >= 0) return 0;
+  return Math.max(0, Math.min(5, Math.floor((t + 5) / 0.85) + 1));
+}
 
 export type Mode = "intro" | "watch" | "countdown" | "drive" | "result";
 export type CameraId = "director" | "chase" | "onboard" | "trackside" | "heli" | "map";
@@ -62,7 +69,12 @@ export interface Actor {
   label: string;
   name: string;
   team: string;
+  /** In the graphics, where team mates have to be told apart. */
   color: string;
+  /** On the car itself. */
+  paint: string;
+  /** The second car a team has here. */
+  second: boolean;
   player: LapPlayer;
   sample: LapSample;
   frame: CarFrame;
@@ -91,6 +103,8 @@ export interface GhostState {
   visible: readonly string[];
   camera: CameraId;
   paint: RoadPaint;
+  /** The weather to show. It never changes the times or the grip. */
+  weather: WeatherChoice;
   autoBrake: boolean;
   steerHelp: boolean;
   result: DriveResult | null;
@@ -169,6 +183,10 @@ export class GhostRuntime {
     close: false,
     /** The shot just changed. Read it with `takeCut`. */
     cut: false,
+    /** How many times it has changed, for anybody else who needs to know. */
+    cuts: 0,
+    /** How exposed the lens is to the rain, 0 to 1. */
+    glass: 0,
     /** World to clip space, column major. */
     matrix: new Float32Array(16),
   };
@@ -207,9 +225,13 @@ export class GhostRuntime {
     const seen = new Set<string>();
     this.actors = payload.laps.map((lap) => {
       const base = getTeamColor(lap.team).hex;
-      const color = seen.has(lap.team) ? paler(base) : base;
+      const second = seen.has(lap.team);
       seen.add(lap.team);
-      return this.actor(lap.code, lap.code, `${lap.given} ${lap.family}`, lap.team, color, lap);
+      return {
+        ...this.actor(lap.code, lap.code, `${lap.given} ${lap.family}`, lap.team, second ? paler(base) : base, lap),
+        paint: base,
+        second,
+      };
     });
     this.pole = this.actors.reduce((a, b) => (b.player.seconds < a.player.seconds ? b : a));
     const top = Math.max(...payload.laps.map((lap) => Math.max(...lap.v)));
@@ -225,6 +247,7 @@ export class GhostRuntime {
       visible: this.actors.slice(0, 3).map((actor) => actor.id),
       camera: "director",
       paint: "none",
+      weather: "real",
       autoBrake: true,
       steerHelp: true,
       result: null,
@@ -237,7 +260,7 @@ export class GhostRuntime {
 
   private actor(id: string, label: string, name: string, team: string, color: string, lap: GhostLap): Actor {
     return {
-      id, label, name, team, color,
+      id, label, name, team, color, paint: color, second: false,
       player: new LapPlayer(lap, this.payload.dt, this.payload.track.length_m, this.payload.gearRatios),
       sample: emptySample(),
       frame: emptyFrame(),
@@ -281,8 +304,18 @@ export class GhostRuntime {
     };
   }
 
+  /** What the light and the weather were. */
+  get conditions(): GhostConditions {
+    return this.payload.conditions ?? FINE;
+  }
+
+  /** Whether the road is wet in the weather being shown. */
+  get wet(): boolean {
+    return isWet(this.conditions, this.state.weather);
+  }
+
   /** Called by the camera once it has settled for this frame. */
-  setView(camera: PerspectiveCamera, shot: { close: boolean; cut: boolean; map: boolean }) {
+  setView(camera: PerspectiveCamera, shot: { close: boolean; cut: boolean; map: boolean; glass: number }) {
     const { view } = this;
     view.x = camera.position.x;
     view.y = camera.position.y;
@@ -292,7 +325,11 @@ export class GhostRuntime {
     view.rx = e[0] / flat;
     view.rz = e[2] / flat;
     view.close = shot.close;
-    if (shot.cut) view.cut = true;
+    view.glass = shot.glass;
+    if (shot.cut) {
+      view.cut = true;
+      view.cuts += 1;
+    }
     this.mapView = shot.map ? 1 : 0;
     CLIP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).toArray(view.matrix);
   }

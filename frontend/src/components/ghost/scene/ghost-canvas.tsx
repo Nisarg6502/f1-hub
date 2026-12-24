@@ -1,20 +1,94 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { PerformanceMonitor } from "@react-three/drei";
-import { Bloom, EffectComposer, ToneMapping, Vignette } from "@react-three/postprocessing";
-import { ToneMappingMode } from "postprocessing";
+import { Bloom, EffectComposer } from "@react-three/postprocessing";
+import type { EffectComposer as Composer } from "postprocessing";
+import { Source, WebGLRenderTarget, type Camera, type DepthTexture, type Scene } from "three";
 
 import type { TrackSceneryPayload } from "@/lib/track-scenery";
 import type { GhostRuntime } from "../runtime";
+import { grainTexture } from "./air";
 import CameraRig from "./cameras";
 import Cars from "./cars";
+import { Film, Shutter } from "./film";
+import { Mirror } from "./mirror";
+import { Rain, Sparks, Spray } from "./weather";
 import World, { type Quality, type WorldData } from "./world";
 
 /** Moves the clock before anything reads it. */
 function Clock({ runtime }: { runtime: GhostRuntime }) {
   useFrame((_, delta) => runtime.tick(delta), -3);
+  return null;
+}
+
+/**
+ * The composer keeps three depth textures, made by cloning one. Clones share
+ * their storage in this version of three (fixed upstream in mrdoob/three.js
+ * 30540), so without multisampling the blur would read the very texture it was
+ * drawing over, which WebGL refuses: the picture goes black. Give each its own.
+ */
+function OwnDepths({ composer }: { composer: RefObject<Composer | null> }) {
+  useFrame(() => {
+    const it = composer.current;
+    const used = new Set<object>();
+    // Missing from its type declarations, not from the class.
+    const stable = (it as unknown as { stableDepthTexture?: DepthTexture | null } | null)?.stableDepthTexture;
+    for (const depth of [it?.inputBuffer.depthTexture, it?.outputBuffer.depthTexture, stable]) {
+      if (!depth) continue;
+      if (used.has(depth.source)) depth.source = new Source({ ...depth.image });
+      used.add(depth.source);
+    }
+  }, 0.5);
+  return null;
+}
+
+/** Taking over the drawing, and drawing nothing: anything at priority 1 or up does. */
+function Hold() {
+  useFrame(() => undefined, 1);
+  return null;
+}
+
+/** Tell the page once there is a finished picture to show. */
+function Shown({ onReady }: { onReady: () => void }) {
+  const frames = useRef(0);
+  useFrame(() => {
+    frames.current += 1;
+    if (frames.current === 3) onReady();
+  }, 2);
+  return null;
+}
+
+/**
+ * Build every shader before the curtain goes up, not on the first corner.
+ *
+ * The browser compiles them on other threads if nothing is drawn meanwhile. The
+ * first draw would sit and wait for all of them, with the page frozen.
+ */
+function Warm({ composer, onReady }: { composer: RefObject<Composer | null>; onReady: () => void }) {
+  const { gl, scene, camera } = useThree();
+  useEffect(() => {
+    let gone = false;
+    // The scene is only ever drawn into a buffer, and shaders differ for that.
+    const buffer = new WebGLRenderTarget(4, 4);
+    const before = gl.getRenderTarget();
+    gl.setRenderTarget(buffer);
+    const compiled = gl.compileAsync(scene, camera);
+    for (const pass of (composer.current?.passes ?? []) as unknown as { scene: Scene | null; camera: Camera; renderToScreen: boolean }[]) {
+      gl.setRenderTarget(pass.renderToScreen ? null : buffer);
+      if (pass.scene) gl.compile(pass.scene, pass.camera);
+    }
+    gl.setRenderTarget(before);
+    const done = () => {
+      buffer.dispose();
+      if (!gone) onReady();
+    };
+    compiled.then(done, done);
+    return () => {
+      gone = true;
+    };
+  }, [gl, scene, camera, composer, onReady]);
   return null;
 }
 
@@ -32,21 +106,20 @@ export default function GhostCanvas({
   onReady: () => void;
 }) {
   const [world, setWorld] = useState<WorldData | null>(null);
+  const [warm, setWarm] = useState(false);
   const [strain, setStrain] = useState(0);
-  const ready = useCallback(
-    (built: WorldData) => {
-      setWorld(built);
-      onReady();
-    },
-    [onReady],
-  );
+  const ready = useCallback((built: WorldData) => setWorld(built), []);
+  const warmed = useCallback(() => setWarm(true), []);
   const state = useSyncExternalStore(runtime.subscribe, runtime.get, runtime.get);
   const ids = Array.from(new Set([state.hero, ...state.visible]));
+  const composer = useRef<Composer>(null);
+  const grain = useMemo(() => grainTexture(128), []);
+  useEffect(() => () => grain.dispose(), [grain]);
 
   // Geometry is built for the device once. Under load only the cheap things to
-  // change are changed: first resolution, then the glow.
-  const dpr = wanted === "low" ? 1.25 : strain === 0 ? 1.75 : strain === 1 ? 1.25 : 1;
-  const glow = strain < 3;
+  // change are changed: resolution first, then the reflection, then the glow.
+  const high = wanted === "high";
+  const dpr = !high ? [1.5, 1.2, 1, 0.8][strain] : [1.5, 1.2, 1, 0.85][strain];
 
   useEffect(() => {
     const hide = () => {
@@ -58,7 +131,8 @@ export default function GhostCanvas({
 
   return (
     <Canvas
-      dpr={[1, dpr]}
+      shadows
+      dpr={[Math.min(1, dpr), dpr]}
       camera={{ fov: 50, near: 0.25, far: 9000, position: [0, 200, 0] }}
       gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
       onCreated={({ gl }) => gl.setClearColor("#0a0908")}
@@ -68,19 +142,30 @@ export default function GhostCanvas({
         onDecline={() => setStrain((value) => Math.min(3, value + 1))}
         flipflops={4}
       />
+      {!warm && <Hold />}
       <Clock runtime={runtime} />
       <World runtime={runtime} scenery={scenery} quality={wanted} onReady={ready} />
-      <Cars runtime={runtime} ids={ids} />
-      {world && <CameraRig runtime={runtime} shots={world.shots} reducedMotion={reducedMotion} />}
-      <EffectComposer multisampling={wanted === "high" && strain < 2 ? 4 : 0}>
-        {glow ? (
-          <Bloom intensity={0.75} luminanceThreshold={0.62} luminanceSmoothing={0.3} mipmapBlur />
-        ) : (
-          <></>
-        )}
-        <Vignette offset={0.24} darkness={0.66} />
-        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-      </EffectComposer>
+      {world && (
+        <>
+          <Cars runtime={runtime} ids={ids} air={world.air} fine={high} />
+          <Sparks runtime={runtime} air={world.air} />
+          <CameraRig runtime={runtime} shots={world.shots} reducedMotion={reducedMotion} />
+          <Spray runtime={runtime} air={world.air} quality={high && strain < 2 ? "high" : "low"} />
+          <Rain runtime={runtime} air={world.air} count={high ? 5200 : 1500} still={reducedMotion} />
+          <Mirror runtime={runtime} uniforms={world.uniforms} size={strain === 0 ? 0.5 : 0.36} on={warm && high && strain < 3} />
+          {warm ? <Shown onReady={onReady} /> : <Warm composer={composer} onReady={warmed} />}
+          <OwnDepths composer={composer} />
+          <EffectComposer ref={composer} enabled={warm} multisampling={strain < (high ? 2 : 1) ? 4 : 0}>
+            <Shutter runtime={runtime} taps={high ? (strain < 2 ? 14 : 9) : 6} still={reducedMotion} />
+            {strain < 3 ? (
+              <Bloom intensity={0.42} luminanceThreshold={1.15} luminanceSmoothing={0.5} mipmapBlur radius={0.72} />
+            ) : (
+              <></>
+            )}
+            <Film runtime={runtime} air={world.air} grain={grain} still={reducedMotion} />
+          </EffectComposer>
+        </>
+      )}
     </Canvas>
   );
 }

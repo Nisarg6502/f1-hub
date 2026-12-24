@@ -6,97 +6,143 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  Color,
   DynamicDrawUsage,
   Group,
   Matrix4,
   Mesh,
-  MeshStandardMaterial,
+  MeshBasicMaterial,
+  PlaneGeometry,
   ShaderMaterial,
   Vector3,
-  type Material,
 } from "three";
 
+import { lookFor } from "@/lib/ghost/conditions";
 import { emptyPose } from "@/lib/ghost/road";
 import type { Actor, GhostRuntime } from "../runtime";
+import { AIR, MATHS, type AirUniforms } from "./air";
+import { carMaterial } from "./car-material";
 import { buildCarBody, buildWheel, WHEEL_RADIUS, WHEELS } from "./car-model";
-import { carMaterial, hologramMaterial, trailMaterial } from "./materials";
+import { liverySheet } from "./livery";
+import { REFLECTED_MASK } from "./mirror";
+import { beaconAt, effectClock } from "./weather";
 
 interface Parts {
   body: BufferGeometry;
-  tyre: BufferGeometry;
-  rim: BufferGeometry;
-  band: BufferGeometry;
+  wheel: BufferGeometry;
+  shade: BufferGeometry;
 }
+
+/** Seconds the shutter is open, for how far a wheel turns in a picture. */
+const SHUTTER = 0.0105;
 
 /** Every car that could be on track, sharing one set of geometry. */
-export default function Cars({ runtime, ids }: { runtime: GhostRuntime; ids: readonly string[] }) {
-  const parts = useMemo<Parts>(() => {
-    const wheel = buildWheel();
-    // The hologram shader reads the same attributes from every piece.
-    for (const geometry of [wheel.tyre, wheel.rim, wheel.band]) {
-      const count = geometry.getAttribute("position").count;
-      geometry.setAttribute("aPart", new BufferAttribute(new Float32Array(count), 1));
-    }
-    return { body: buildCarBody(), ...wheel };
-  }, []);
-  useEffect(
-    () => () => Object.values(parts).forEach((geometry: BufferGeometry) => geometry.dispose()),
-    [parts],
+export default function Cars({ runtime, ids, air, fine }: {
+  runtime: GhostRuntime; ids: readonly string[]; air: AirUniforms; fine: boolean;
+}) {
+  const parts = useMemo<Parts>(
+    () => ({
+      body: buildCarBody(),
+      wheel: buildWheel(),
+      shade: new PlaneGeometry(3.4, 7.2).rotateX(-Math.PI / 2),
+    }),
+    [],
   );
-  return (
-    <>
-      {ids.map((id) => (
-        <Car key={id} runtime={runtime} id={id} parts={parts} />
-      ))}
-      <Sparks runtime={runtime} />
-    </>
-  );
-}
-
-function Car({ runtime, id, parts }: { runtime: GhostRuntime; id: string; parts: Parts }) {
-  const root = useRef<Group>(null);
-  const solidRef = useRef<Mesh>(null);
-  const ghostRef = useRef<Mesh>(null);
-  const wheels = useRef<(Group | null)[]>([]);
-  const color = runtime.find(id)?.color ?? "#ffffff";
-
-  const materials = useMemo(() => {
-    const solid = carMaterial(color);
-    const ghost = hologramMaterial(color);
-    return {
-      solid,
-      ghost,
-      tyre: new MeshStandardMaterial({ color: "#100f0f", roughness: 0.85 }),
-      rim: new MeshStandardMaterial({ color: "#3a3531", roughness: 0.35, metalness: 0.7 }),
-      band: new MeshStandardMaterial({
-        color: "#e01a22", emissive: "#e01a22", emissiveIntensity: 0.5, side: 2,
-      }),
-    };
-  }, [color]);
+  const shade = useMemo(() => contactMaterial(air), [air]);
   useEffect(
     () => () => {
-      materials.solid.material.dispose();
-      materials.ghost.material.dispose();
-      materials.tyre.dispose();
-      materials.rim.dispose();
-      materials.band.dispose();
+      Object.values(parts).forEach((geometry: BufferGeometry) => geometry.dispose());
     },
-    [materials],
+    [parts],
   );
-  const live = useRef(materials);
-  useEffect(() => {
-    live.current = materials;
-  }, [materials]);
+  useEffect(() => () => shade.dispose(), [shade]);
+  return ids.map((id) => <Car key={id} runtime={runtime} id={id} parts={parts} air={air} shade={shade} fine={fine} />);
+}
 
-  const basis = useRef({
-    matrix: new Matrix4(), x: new Vector3(), y: new Vector3(), z: new Vector3(),
+/** Words on the paint have to show up on it. */
+function inkOn(paint: string): string {
+  const c = new Color(paint);
+  return c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722 > 0.36 ? "#111214" : "#f6f6f4";
+}
+
+/** The darkness under a car, where neither sun nor sky gets in. */
+function contactMaterial(air: AirUniforms): ShaderMaterial {
+  return new ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    uniforms: { ...air },
+    vertexShader: /* glsl */ `
+      varying vec2 vAt;
+      varying vec3 vWorld;
+      void main() {
+        vAt = position.xz;
+        vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      ${MATHS}
+      ${AIR}
+      varying vec2 vAt;
+      varying vec3 vWorld;
+      /** 1 inside a box, running out over \`soft\` metres. */
+      float box(vec2 p, vec2 half_, float soft) {
+        vec2 d = smoothstep(half_ + soft, half_ - soft, abs(p));
+        return d.x * d.y;
+      }
+      void main() {
+        float under = box(vAt - vec2(0.0, -0.2), vec2(0.74, 1.95), 0.30) * 0.86;
+        under = max(under, box(vAt - vec2(0.0, 2.35), vec2(0.88, 0.22), 0.26) * 0.6);
+        for (int i = 0; i < 4; i++) {
+          vec2 w = vec2(i < 2 ? -0.8 : 0.8, mod(float(i), 2.0) < 0.5 ? 1.74 : -1.66);
+          under = max(under, box(vAt - w, vec2(0.17, 0.10), 0.14) * 0.92);
+        }
+        float far = distance(vWorld, cameraPosition);
+        gl_FragColor = vec4(0.0, 0.0, 0.0, under * exp(-far * uHaze));
+      }`,
   });
+}
+
+function Car({ runtime, id, parts, air, shade, fine }: {
+  runtime: GhostRuntime; id: string; parts: Parts; air: AirUniforms; shade: ShaderMaterial; fine: boolean;
+}) {
+  const root = useRef<Group>(null);
+  const bodies = useRef<(Mesh | null)[]>([]);
+  const wheels = useRef<(Group | null)[]>([]);
+  const actor = runtime.find(id);
+  const paint = actor?.paint ?? "#c8c8c8";
+  const second = actor?.second ?? false;
+  const code = actor?.label ?? "";
+  const number = actor?.team ? String(actor.player.lap.number) : code;
+
+  const car = useMemo(() => {
+    const sheet = liverySheet({ number, code, ink: inkOn(paint) }, fine ? 1 : 0.5);
+    // Team mates share a car. The second has the bright camera on top.
+    const accent = second ? "#d8ef1c" : "#f2f2ef";
+    const made = carMaterial(air, { team: paint, accent, helmet: second ? "#d8ef1c" : paint, sheet });
+    // Always see-through as far as the renderer knows, so thinning out does not
+    // mean a new shader halfway round the lap.
+    made.material.transparent = true;
+    return { ...made, sheet, solid: new MeshBasicMaterial({ colorWrite: false }) };
+  }, [air, paint, second, code, number, fine]);
+  useEffect(
+    () => () => {
+      car.material.dispose();
+      car.solid.dispose();
+      car.sheet.dispose();
+    },
+    [car],
+  );
+  const live = useRef(car);
+  useEffect(() => {
+    live.current = car;
+  }, [car]);
+
+  const basis = useRef({ matrix: new Matrix4(), x: new Vector3(), y: new Vector3(), z: new Vector3() });
 
   useFrame(() => {
     const group = root.current;
-    const actor = runtime.find(id);
-    if (!group || !actor) return;
-    const { frame, sample } = actor;
+    const who = runtime.find(id);
+    if (!group || !who) return;
+    const { frame, sample } = who;
     const { matrix, x, y, z } = basis.current;
     z.set(frame.fx, frame.fy, frame.fz);
     y.set(frame.ux, frame.uy, frame.uz);
@@ -113,35 +159,68 @@ function Car({ runtime, id, parts }: { runtime: GhostRuntime; id: string; parts:
     group.rotateX(-frame.pitch);
     group.rotateZ(frame.roll);
 
-    const solid = runtime.hero === actor;
-    const { solid: paint, ghost } = live.current;
-    paint.uniforms.uBrake.value += ((sample.braking ? 1 : 0) - paint.uniforms.uBrake.value) * 0.35;
-    ghost.uniforms.uBrake.value = sample.braking ? 1 : 0;
-    ghost.uniforms.uTime.value = runtime.now;
-    // A ghost sharing the same bit of road would sit inside the car you are
-    // watching. Let it thin out until there is a gap to see.
+    // A rival on the same bit of road would sit inside the car you are
+    // watching. It thins out until there is a gap to see it in.
     const lead = runtime.hero.frame;
-    const apart = Math.hypot(frame.x - lead.x, frame.z - lead.z);
-    ghost.uniforms.uOpacity.value = 0.16 + 0.84 * Math.min(1, Math.max(0, (apart / size - 1.2) / 5));
-    if (solidRef.current) solidRef.current.visible = solid;
-    if (ghostRef.current) ghostRef.current.visible = !solid;
+    const apart = Math.hypot(frame.x - lead.x, frame.z - lead.z) / size;
+    const { view } = runtime;
+    // Nor should one fill the lens, when the camera rides where it is driving:
+    // chasing a car, whoever is between it and you has to go.
+    const clear = Math.hypot(view.x - frame.x, view.y - frame.y, view.z - frame.z) / size;
+    const reach = Math.hypot(view.x - lead.x, view.y - lead.y, view.z - lead.z) / size;
+    const nearest = reach > 3 && reach < 12 ? reach + 0.4 : 3.6;
+    const solid = runtime.hero === who
+      ? 1
+      : Math.min(1, Math.max(0, (apart - 3.0) / 2.2)) * Math.min(1, Math.max(0, (clear - nearest) / 1.8));
+    const { uniforms, material } = live.current;
+    material.opacity = solid;
+    group.visible = solid > 0.01;
+    uniforms.uBrake.value += ((sample.braking ? 1 : 0) - uniforms.uBrake.value) * 0.35;
+    uniforms.uBeacon.value = air.uWet.value * beaconAt(effectClock(runtime), runtime.onTrack().indexOf(who));
+    uniforms.uPace.value = sample.speed;
+    uniforms.uSpin.value = Math.min(1, ((sample.speed / 3.6) * SHUTTER) / WHEEL_RADIUS / 1.1);
+    bodies.current.forEach((mesh, i) => {
+      if (!mesh) return;
+      if (i === 0) mesh.castShadow = solid > 0.6;
+      // Drawn first, unseen, so that a thin car hides its own far side.
+      else mesh.visible = solid < 0.99;
+    });
     wheels.current.forEach((wheel, i) => {
       if (!wheel) return;
-      wheel.rotation.set(0, WHEELS[i].steers ? -frame.steer : 0, 0);
-      const [hub] = wheel.children;
-      hub.rotation.x = (frame.rolled / WHEEL_RADIUS) % (Math.PI * 2);
-      hub.children.forEach((child) => {
-        const mesh = child as Mesh & { userData: { solid: Material } };
-        mesh.material = solid ? mesh.userData.solid : ghost.material;
+      wheel.rotation.y = WHEELS[i].steers ? -frame.steer : 0;
+      const turned = (frame.rolled / WHEEL_RADIUS) % (Math.PI * 2);
+      wheel.children.forEach((child, k) => {
+        child.rotation.x = turned;
+        if (k === 0) child.castShadow = solid > 0.6;
+        else child.visible = solid < 0.99;
       });
     });
   }, -1);
 
+  useEffect(() => {
+    live.current.uniforms.uCompound.value.set(lookFor(runtime.conditions, runtime.state.weather).compound);
+    return runtime.subscribe(() => {
+      live.current.uniforms.uCompound.value.set(lookFor(runtime.conditions, runtime.state.weather).compound);
+    });
+  }, [runtime, car]);
+
   return (
     <>
       <group ref={root}>
-        <mesh ref={solidRef} geometry={parts.body} material={materials.solid.material} />
-        <mesh ref={ghostRef} geometry={parts.body} material={materials.ghost.material} renderOrder={5} />
+        <mesh geometry={parts.shade} material={shade} position={[0, 0.015, 0]} renderOrder={2} />
+        {[car.material, car.solid].map((material, i) => (
+          <mesh
+            key={i}
+            ref={(node) => {
+              bodies.current[i] = node;
+            }}
+            geometry={parts.body}
+            material={material}
+            renderOrder={5 - i}
+            layers-mask={REFLECTED_MASK}
+            receiveShadow
+          />
+        ))}
         {WHEELS.map((spot, i) => (
           <group
             key={i}
@@ -150,15 +229,22 @@ function Car({ runtime, id, parts }: { runtime: GhostRuntime; id: string; parts:
               wheels.current[i] = node;
             }}
           >
-            <group scale={[spot.width, 1, 1]}>
-              <mesh geometry={parts.tyre} material={materials.tyre} userData={{ solid: materials.tyre }} />
-              <mesh geometry={parts.rim} material={materials.rim} userData={{ solid: materials.rim }} />
-              <mesh geometry={parts.band} material={materials.band} userData={{ solid: materials.band }} />
-            </group>
+            {[car.material, car.solid].map((material, k) => (
+              <mesh
+                key={k}
+                geometry={parts.wheel}
+                material={material}
+                scale={[spot.width, 1, 1]}
+                rotation={[0, spot.x > 0 ? 0 : Math.PI, 0]}
+                renderOrder={5 - k}
+                layers-mask={REFLECTED_MASK}
+                receiveShadow
+              />
+            ))}
           </group>
         ))}
       </group>
-      <Trail runtime={runtime} id={id} color={color} />
+      <Trail runtime={runtime} id={id} color={actor?.color ?? "#ffffff"} />
     </>
   );
 }
@@ -166,148 +252,56 @@ function Car({ runtime, id, parts }: { runtime: GhostRuntime; id: string; parts:
 const TRAIL_POINTS = 44;
 const TRAIL_SECONDS = 1.15;
 
-/** Two rails of light behind each car, recomputed from the lap every frame. */
+/** A ribbon behind each car on the map, recomputed from the lap every frame. */
 function Trail({ runtime, id, color }: { runtime: GhostRuntime; id: string; color: string }) {
   const geometry = useMemo(() => {
     const out = new BufferGeometry();
     const position = new BufferAttribute(new Float32Array(TRAIL_POINTS * 2 * 3), 3);
     position.setUsage(DynamicDrawUsage);
     out.setAttribute("position", position);
-    const along = new Float32Array(TRAIL_POINTS * 2 * 2);
+    const along = new Float32Array(TRAIL_POINTS * 2);
     const index: number[] = [];
     for (let i = 0; i < TRAIL_POINTS; i += 1) {
-      along.set([i / (TRAIL_POINTS - 1), 0, i / (TRAIL_POINTS - 1), 1], i * 4);
+      along.fill(i / (TRAIL_POINTS - 1), i * 2, i * 2 + 2);
       if (i < TRAIL_POINTS - 1) {
         const a = i * 2;
         index.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
       }
     }
-    out.setAttribute("aTrail", new BufferAttribute(along, 2));
+    out.setAttribute("aAlong", new BufferAttribute(along, 1));
     out.setIndex(index);
     return out;
   }, []);
-  const trail = useMemo(() => trailMaterial(color, 1), [color]);
-  useEffect(() => () => geometry.dispose(), [geometry]);
-  useEffect(() => () => trail.material.dispose(), [trail]);
-  const live = useRef({ geometry, trail });
-  useEffect(() => {
-    live.current = { geometry, trail };
-  }, [geometry, trail]);
-  const pose = useRef(emptyPose());
-
-  useFrame(() => {
-    const actor = runtime.find(id);
-    if (!actor) return;
-    const solid = runtime.hero === actor;
-    const { geometry: shape, trail: paint } = live.current;
-    paint.uniforms.uStrength.value =
-      (solid ? 0.75 : 0.95) * Math.min(1, Math.max(0.15, (actor.sample.speed - 40) / 200));
-    const position = shape.getAttribute("position") as BufferAttribute;
-    const half = 0.62 * (1 + runtime.mapView * (runtime.road.diagonal / 150));
-    for (let i = 0; i < TRAIL_POINTS; i += 1) {
-      const p = runtime.trailAt(actor, 0.02 + (i / (TRAIL_POINTS - 1)) * TRAIL_SECONDS, pose.current);
-      // Rises a little as it goes, so it reads as light and not as paint.
-      const lift = 0.13 + (i / TRAIL_POINTS) * 0.1;
-      position.setXYZ(i * 2, p.x - p.rx * half, p.y - p.ry * half + lift, p.z - p.rz * half);
-      position.setXYZ(i * 2 + 1, p.x + p.rx * half, p.y + p.ry * half + lift, p.z + p.rz * half);
-    }
-    position.needsUpdate = true;
-  }, -1);
-  return <mesh geometry={geometry} material={trail.material} frustumCulled={false} renderOrder={4} />;
-}
-
-const SPARKS = 90;
-
-/**
- * Titanium sparks off the plank, at speed and under heavy braking.
- *
- * Each spark's whole life is a function of the clock, so they run backwards
- * when you scrub backwards and there is nothing to reset.
- */
-function Sparks({ runtime }: { runtime: GhostRuntime }) {
-  const geometry = useMemo(() => {
-    const out = new BufferGeometry();
-    for (const name of ["position", "aColor"]) {
-      const attribute = new BufferAttribute(new Float32Array(SPARKS * 2 * 3), 3);
-      attribute.setUsage(DynamicDrawUsage);
-      out.setAttribute(name, attribute);
-    }
-    return out;
-  }, []);
   const material = useMemo(
-    () =>
-      new ShaderMaterial({
-        transparent: true, depthWrite: false, blending: AdditiveBlending,
-        vertexShader:
-          "attribute vec3 aColor; varying vec3 vC; void main() { vC = aColor; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-        fragmentShader:
-          "varying vec3 vC; void main() { gl_FragColor = vec4(vC, 1.0);\n#include <colorspace_fragment>\n}",
-      }),
-    [],
+    () => new ShaderMaterial({
+      transparent: true, depthWrite: false, depthTest: false, side: 2, blending: AdditiveBlending,
+      uniforms: { uColor: { value: new Color(color) } },
+      vertexShader:
+        "attribute float aAlong; varying float vAlong; void main() { vAlong = aAlong; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader:
+        "uniform vec3 uColor; varying float vAlong; void main() { float a = (1.0 - vAlong) * (1.0 - vAlong); gl_FragColor = vec4(uColor * a * 1.6, 1.0); }",
+    }),
+    [color],
   );
-  useEffect(
-    () => () => {
-      geometry.dispose();
-      material.dispose();
-    },
-    [geometry, material],
-  );
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  useEffect(() => () => material.dispose(), [material]);
+  const mesh = useRef<Mesh>(null);
   const live = useRef(geometry);
   const pose = useRef(emptyPose());
+
   useFrame(() => {
-    const shape = live.current;
-    const position = shape.getAttribute("position") as BufferAttribute;
-    const color = shape.getAttribute("aColor") as BufferAttribute;
-    const { hero } = runtime;
-    const life = 0.42;
-    const clock = runtime.driving ? runtime.now : runtime.t;
-    for (let i = 0; i < SPARKS; i += 1) {
-      const seed = hash(i);
-      const cycle = Math.floor(clock / life + seed);
-      const age = (clock / life + seed - cycle) * life;
-      const roll = hash(i * 3.7 + cycle * 11.3);
-      const born = clock - age;
-      const striking = sparking(runtime, hero, born, age);
-      const on = roll < striking;
-      if (!on) {
-        for (let k = 0; k < 2; k += 1) color.setXYZ(i * 2 + k, 0, 0, 0);
-        continue;
-      }
-      const p = runtime.trailAt(hero, age, pose.current);
-      const side = hash(i * 9.1 + cycle) - 0.5;
-      // Backwards relative to the car, but still carried forward by it.
-      const carry = (hero.sample.speed / 3.6) * (0.35 + 0.3 * hash(i * 5.3 + cycle));
-      const lift = 1.2 + 3.4 * hash(i * 2.9 + cycle * 1.7);
-      const fx = p.rz, fz = -p.rx;
-      for (let k = 0; k < 2; k += 1) {
-        const a = Math.max(0, age - k * 0.022);
-        position.setXYZ(
-          i * 2 + k,
-          p.x + fx * (carry * a - 1.2) + p.rx * side * (0.5 + a * 9),
-          p.y + 0.05 + Math.max(0, lift * a - 6 * a * a),
-          p.z + fz * (carry * a - 1.2) + p.rz * side * (0.5 + a * 9),
-        );
-        const heat = (1 - age / life) ** 1.5 * (k ? 0.35 : 1) * 2.6;
-        color.setXYZ(i * 2 + k, heat, heat * 0.52, heat * 0.16);
-      }
+    const actor: Actor | null = runtime.find(id);
+    if (!mesh.current || !actor) return;
+    mesh.current.visible = runtime.mapView > 0;
+    if (!mesh.current.visible) return;
+    const position = live.current.getAttribute("position") as BufferAttribute;
+    const half = 0.62 * (1 + runtime.road.diagonal / 150);
+    for (let i = 0; i < TRAIL_POINTS; i += 1) {
+      const p = runtime.trailAt(actor, 0.02 + (i / (TRAIL_POINTS - 1)) * TRAIL_SECONDS, pose.current);
+      position.setXYZ(i * 2, p.x - p.rx * half, p.y + 1, p.z - p.rz * half);
+      position.setXYZ(i * 2 + 1, p.x + p.rx * half, p.y + 1, p.z + p.rz * half);
     }
     position.needsUpdate = true;
-    color.needsUpdate = true;
   }, -1);
-  return <lineSegments geometry={geometry} material={material} frustumCulled={false} renderOrder={6} />;
-}
-
-function hash(n: number): number {
-  const v = Math.sin(n * 127.1 + 3.3) * 43758.5453;
-  return v - Math.floor(v);
-}
-
-function sparking(runtime: GhostRuntime, hero: Actor, born: number, age: number): number {
-  if (runtime.driving) {
-    return hero.sample.speed > 285 && hash(Math.floor((runtime.now - age) * 2.2)) > 0.55 ? 0.9 : 0;
-  }
-  const speed = hero.player.speedAt(born);
-  if (speed < 262) return 0;
-  // The car bottoms out in bursts, over the same bumps every time round.
-  return hash(Math.floor(hero.player.distanceAt(born) / 38)) > 0.52 ? 0.92 : 0.04;
+  return <mesh ref={mesh} geometry={geometry} material={material} frustumCulled={false} renderOrder={4} />;
 }

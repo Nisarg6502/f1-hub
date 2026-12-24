@@ -3,9 +3,10 @@
 import { useRef } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, Clapperboard, Map as MapIcon, Maximize, Pause, Play, RotateCcw, Video, Volume2, VolumeX,
+  ArrowLeft, Clapperboard, CloudRain, Map as MapIcon, Maximize, Pause, Play, RotateCcw, Sun, Video, Volume2, VolumeX,
 } from "lucide-react";
 
+import { otherWeather } from "@/lib/ghost/conditions";
 import type { CameraId, GhostRuntime } from "../runtime";
 import type { RoadPaint } from "../scene/materials";
 import { CornerName, Instruments } from "./instruments";
@@ -39,12 +40,20 @@ export function nextCamera(runtime: GhostRuntime) {
   runtime.set({ camera: list[(at + 1) % list.length].value });
 }
 
+/** Rain on a lap that had none, or the other way round. */
+export function changeWeather(runtime: GhostRuntime) {
+  runtime.set({ weather: runtime.state.weather === "real" ? otherWeather(runtime.conditions) : "real" });
+}
+
 export function WatchHud({
   runtime, muted, onMute, onDrive,
 }: { runtime: GhostRuntime; muted: boolean; onMute: () => void; onDrive: () => void }) {
   const state = useGhost(runtime);
   const { payload } = runtime;
   const root = useRef<HTMLDivElement>(null);
+  const raining = otherWeather(runtime.conditions) === "rain";
+  const pretend = state.weather !== "real";
+  const WeatherIcon = raining ? CloudRain : Sun;
   const CameraIcon = state.camera === "map" ? MapIcon : state.camera === "director" ? Clapperboard : Video;
 
   const fullscreen = () => {
@@ -68,7 +77,11 @@ export function WatchHud({
         </Link>
         <div className="min-w-0 flex-1">
           <h1 className="truncate font-headline text-lg font-bold leading-tight text-warm-100 sm:text-2xl">{payload.raceName}</h1>
-          <p className="truncate text-[13px] text-warm-200">{payload.season} qualifying, every lap at once</p>
+          <p className="truncate text-[13px] text-warm-200">
+            {pretend
+              ? `${raining ? "Rain" : "Dry road"} for show, times are real`
+              : `${payload.season} qualifying, every lap at once`}
+          </p>
         </div>
         <RoundButton label={muted ? "Turn sound on" : "Turn sound off"} active={!muted} onClick={onMute}>
           {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
@@ -94,25 +107,38 @@ export function WatchHud({
           <CornerName runtime={runtime} className="hidden pb-1 sm:block short:hidden" />
         </div>
         <Timeline runtime={runtime} className="h-[74px] sm:h-[124px] short:h-[62px]" />
-        <div className="mt-3 flex flex-wrap short:mt-1.5 items-center gap-2 sm:gap-3">
+        <div className="mt-3 flex flex-wrap short:mt-1.5 items-center gap-1.5 min-[400px]:gap-2 sm:gap-3">
           <RoundButton label={state.playing ? "Pause" : "Play"} onClick={() => runtime.togglePlay()}>
             {state.playing ? <Pause size={19} /> : <Play size={19} className="translate-x-px" />}
           </RoundButton>
-          <RoundButton label="Back to the start of the lap" onClick={() => runtime.watch()}><RotateCcw size={18} /></RoundButton>
+          <RoundButton label="Back to the start of the lap" className="max-[430px]:hidden" onClick={() => runtime.watch()}><RotateCcw size={18} /></RoundButton>
           <Segments label="Playback speed" value={state.rate} options={RATES} onChange={(rate) => runtime.set({ rate })} className="hidden sm:flex" />
           <button
             type="button"
             aria-label={`Camera: ${CAMERAS.find((camera) => camera.value === state.camera)?.label}. Change it`}
             onClick={() => nextCamera(runtime)}
-            className="flex h-11 items-center gap-2 rounded-full bg-[#0a0908]/72 px-4 text-[14px] font-semibold text-warm-100 ring-1 ring-white/10 outline-none focus-visible:outline-2 focus-visible:outline-flame-light sm:hidden"
+            className="flex h-11 items-center gap-2 rounded-full bg-[#0a0908]/72 px-3.5 text-[14px] font-semibold text-warm-100 ring-1 ring-white/10 outline-none focus-visible:outline-2 focus-visible:outline-flame-light sm:hidden"
           >
             <CameraIcon size={17} />
             {CAMERAS.find((camera) => camera.value === state.camera)?.label}
           </button>
           <Segments label="Camera" value={state.camera} options={CAMERAS} onChange={(camera) => runtime.set({ camera })} className="hidden sm:flex" />
+          <button
+            type="button"
+            aria-pressed={pretend}
+            aria-label={raining ? "Make it rain" : "Make it dry"}
+            title={raining ? "Make it rain (R)" : "Make it dry (R)"}
+            onClick={() => changeWeather(runtime)}
+            className={`flex h-11 min-w-11 items-center justify-center gap-2 rounded-full text-[13px] font-semibold ring-1 ring-white/10 outline-none transition-[background-color,transform] duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-flame-light sm:rounded-control lg:px-4 ${
+              pretend ? "bg-warm-100 text-[#1a1210]" : "bg-[#0a0908]/72 text-warm-100 hover:bg-white/14"
+            }`}
+          >
+            <WeatherIcon size={18} aria-hidden="true" />
+            <span className="hidden lg:inline">{raining ? "Make it rain" : "Make it dry"}</span>
+          </button>
           <span className="flex-1" />
           <Segments label="Colour on the road" value={state.paint} options={PAINTS} onChange={(paint) => runtime.set({ paint })} className="hidden lg:flex" />
-          <div className="sm:hidden"><MainButton onClick={onDrive}>Drive it</MainButton></div>
+          <div className="sm:hidden"><MainButton className="max-[430px]:px-4" onClick={onDrive}>Drive it</MainButton></div>
         </div>
       </div>
     </div>

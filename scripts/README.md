@@ -493,6 +493,7 @@ and telemetry are cached in `.cache/ghostlap`, so a re-run is quick;
 | build or correct the road so that every car is on it | `ghostlap/road.py` |
 | fill the places where the feed froze | `ghostlap/repair.py` |
 | speed plus GPS to smooth motion, pinned to official sector times | `ghostlap/motion.py` |
+| where the sun stood, the weather and the tyres, for lighting the page | `ghostlap/conditions.py` |
 
 Things worth knowing before changing it:
 
@@ -508,6 +509,10 @@ Things worth knowing before changing it:
   redrawn from GPS (`redrawn` in the report).
 - **Suzuka crosses over itself**, so the nearest road to a car on the bridge can
   be the one below. `project(expect=…)` uses distance driven to choose.
+- **The light is real, the clouds are not.** The page lights a round from
+  `conditions`: the sun's position when the pole lap began, and whether the road
+  was wet. Nobody records cloud cover, so the page never claims any.
+  `--conditions` rewrites only that part of rounds that are already baked.
 - A circuit with no buildings in `public/tracks/scenery` can have its own set for
   this page only: `build_track_scenery.py --only <id> --tracks <folder> --out
   frontend/public/ghost/scenery`, then add the id to `MAPPED_HERE` in

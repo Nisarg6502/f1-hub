@@ -139,6 +139,11 @@ export default async function GhostIndexPage() {
           ; grandstands, barriers and floodlights are set dressing.
         </p>
         <p className="mt-3">
+          The sun is where it stood when each pole lap began, the road is wet where it was wet, and nothing records the
+          clouds, so those are made up. You can make it rain on any dry lap. That changes the picture, never the times or
+          the grip.
+        </p>
+        <p className="mt-3">
           The car you drive is a simplified one, tuned at each circuit so that a perfect lap matches pole.{" "}
           <Link href="/data-sources" className="text-flame-light underline decoration-flame-light/40 underline-offset-4 hover:decoration-flame-light">
             Where all our data comes from

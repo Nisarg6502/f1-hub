@@ -180,7 +180,7 @@ export default function CameraRig({
         target.set(frame.x + frame.fx * 1.5, frame.y + 0.6, frame.z + frame.fz * 1.5);
         const distance = eye.distanceTo(target);
         // Hold the car at about the same size, up to the reach of the lens.
-        fov = Math.max(7, Math.min(52, (2 * Math.atan(7.5 / distance) * 180) / Math.PI));
+        fov = Math.max(7, Math.min(52, (2 * Math.atan(5.6 / distance) * 180) / Math.PI));
       }
     }
 
@@ -215,6 +215,7 @@ export default function CameraRig({
       close: choice === "chase" || choice === "onboard" || choice === "low",
       cut,
       map: choice === "map",
+      glass: choice === "onboard" ? 1 : choice === "chase" ? 0.45 : choice === "heli" ? 0.25 : 0.8,
     });
     if (process.env.NODE_ENV !== "production") {
       (window as unknown as { __cam: unknown }).__cam = { p: cam.position.toArray(), t: r.target.toArray(), fov: cam.fov, shot, station, n: shots.length };

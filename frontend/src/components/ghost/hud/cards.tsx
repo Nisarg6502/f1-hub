@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft, Play, Volume2, VolumeX } from "lucide-react";
 
+import { otherWeather } from "@/lib/ghost/conditions";
 import { formatLap } from "@/lib/ghost/lap";
 import { outlinePath, speedPaths } from "@/lib/ghost/speed-color";
 import type { GhostLap, GhostManifestEntry } from "@/lib/ghost/types";
@@ -117,7 +118,8 @@ export function TitleCard({
             </>
           ) : (
             <>
-              {pole.given} {pole.family}&rsquo;s pole lap, <span className="tabular-nums text-warm-100">{formatLap(pole.seconds)}</span>,
+              {pole.given} {pole.family}&rsquo;s pole lap, <span className="tabular-nums text-warm-100">{formatLap(pole.seconds)}</span>,{" "}
+              {runtime.conditions.rain && "set in the rain, "}
               with the rest of qualifying on the road beside it. <Provenance laps={runtime.payload.laps} />
             </>
           )}
@@ -164,6 +166,7 @@ export function DriveBriefing({ runtime, touch, onStart, onBack }: {
 }) {
   const state = useGhost(runtime);
   useDismiss(onBack);
+  const rain = otherWeather(runtime.conditions) === "rain";
   return (
     <div className="absolute inset-0 flex overflow-y-auto bg-[#0a0908]/60 p-4 short:p-2">
       <section role="dialog" aria-modal="true" aria-labelledby="ghost-briefing" className="anim-rise m-auto w-full max-w-[460px] rounded-panel bg-[#0f0d0b]/95 p-6 ring-1 ring-white/12 sm:p-8 short:max-w-[760px] short:p-5">
@@ -192,6 +195,12 @@ export function DriveBriefing({ runtime, touch, onStart, onBack }: {
             hint="Leans towards the racing line. Let go and it gets you round, just not quickly."
             checked={state.steerHelp}
             onChange={(steerHelp) => runtime.set({ steerHelp })}
+          />
+          <Toggle
+            label={rain ? "Make it rain" : "Make it dry"}
+            hint={rain ? "Only for show: the car grips as it did in the dry." : "Only for show: the car grips as it did in the wet."}
+            checked={state.weather !== "real"}
+            onChange={(on) => runtime.set({ weather: on ? otherWeather(runtime.conditions) : "real" })}
           />
         </div>
         <div className="mt-6 flex gap-3 short:mt-3">
