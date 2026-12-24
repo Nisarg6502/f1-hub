@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
   AdditiveBlending,
@@ -19,6 +19,7 @@ import {
 } from "three";
 
 import { lookFor } from "@/lib/ghost/conditions";
+import { PAINT_AFTER, thinOut, type Standing } from "@/lib/ghost/thin";
 import { emptyPose } from "@/lib/ghost/road";
 import type { Actor, GhostRuntime } from "../runtime";
 import { AIR, MATHS, type AirUniforms } from "./air";
@@ -57,7 +58,17 @@ export default function Cars({ runtime, ids, air, fine }: {
     [parts],
   );
   useEffect(() => () => shade.dispose(), [shade]);
-  return ids.map((id) => <Car key={id} runtime={runtime} id={id} parts={parts} air={air} shade={shade} fine={fine} />);
+
+  const standings = useRef(new Map<string, Standing>());
+  // Just before the cars themselves, who each look themselves up.
+  useFrame(() => {
+    const cars = runtime.onTrack();
+    const found = thinOut(cars.map((car) => car.frame), runtime.view, sizeOnScreen(runtime));
+    standings.current = new Map(cars.map((car, i) => [car.id, found[i]]));
+  }, -1.5);
+  return ids.map((id) => (
+    <Car key={id} runtime={runtime} id={id} parts={parts} air={air} shade={shade} fine={fine} standings={standings} />
+  ));
 }
 
 /** Words on the paint have to show up on it. */
@@ -102,8 +113,13 @@ function contactMaterial(air: AirUniforms): ShaderMaterial {
   });
 }
 
-function Car({ runtime, id, parts, air, shade, fine }: {
+const ALONE: Standing = { solid: 1, order: 4.5 };
+
+const sizeOnScreen = (runtime: GhostRuntime) => 1 + runtime.mapView * (runtime.road.diagonal / 150);
+
+function Car({ runtime, id, parts, air, shade, fine, standings }: {
   runtime: GhostRuntime; id: string; parts: Parts; air: AirUniforms; shade: ShaderMaterial; fine: boolean;
+  standings: RefObject<Map<string, Standing>>;
 }) {
   const root = useRef<Group>(null);
   const bodies = useRef<(Mesh | null)[]>([]);
@@ -154,7 +170,7 @@ function Car({ runtime, id, parts, air, shade, fine }: {
     matrix.makeBasis(x, y, z);
     group.quaternion.setFromRotationMatrix(matrix);
     // On the map the cars are drawn as big as counters on a board.
-    const size = 1 + runtime.mapView * (runtime.road.diagonal / 150);
+    const size = sizeOnScreen(runtime);
     group.scale.setScalar(size);
     group.position.set(frame.x, frame.y + 0.01, frame.z);
     // Local +X is the car's left, so a roll to the outside of a right-hander
@@ -162,19 +178,7 @@ function Car({ runtime, id, parts, air, shade, fine }: {
     group.rotateX(-frame.pitch);
     group.rotateZ(frame.roll);
 
-    // A rival on the same bit of road would sit inside the car you are
-    // watching. It thins out until there is a gap to see it in.
-    const lead = runtime.hero.frame;
-    const apart = Math.hypot(frame.x - lead.x, frame.z - lead.z) / size;
-    const { view } = runtime;
-    // Nor should one fill the lens, when the camera rides where it is driving:
-    // chasing a car, whoever is between it and you has to go.
-    const clear = Math.hypot(view.x - frame.x, view.y - frame.y, view.z - frame.z) / size;
-    const reach = Math.hypot(view.x - lead.x, view.y - lead.y, view.z - lead.z) / size;
-    const nearest = reach > 3 && reach < 12 ? reach + 0.4 : 3.6;
-    const solid = runtime.hero === who
-      ? 1
-      : Math.min(1, Math.max(0, (apart - 3.0) / 2.2)) * Math.min(1, Math.max(0, (clear - nearest) / 1.8));
+    const { solid, order } = standings.current?.get(id) ?? ALONE;
     const { uniforms, material } = live.current;
     material.opacity = solid;
     group.visible = solid > 0.01;
@@ -182,13 +186,11 @@ function Car({ runtime, id, parts, air, shade, fine }: {
     uniforms.uBeacon.value = air.uWet.value * beaconAt(runtime.clock, runtime.onTrack().indexOf(who));
     uniforms.uRun.value = frame.rolled * 0.18 + runtime.clock * 0.4;
     uniforms.uSpin.value = Math.min(1, ((sample.speed / 3.6) * SHUTTER) / WHEEL_RADIUS / 1.1);
-    // Solid cars first, then the thin ones over them from far to near. Each thin
-    // one is drawn unseen just before its paint, to hide its own far side: any
-    // earlier and it would cut a hole in whoever is behind it.
+    // Each thin car is drawn unseen just before its paint, to hide its own far
+    // side. Any earlier and it would cut a hole in whoever is behind it.
     const thin = solid < 0.99;
-    const order = thin ? 5 + 0.9 / (1 + clear) : 4.5;
     const stack = (mesh: Object3D, unseen: boolean) => {
-      mesh.renderOrder = unseen ? order : order + 1e-5;
+      mesh.renderOrder = unseen ? order : order + PAINT_AFTER;
       if (unseen) mesh.visible = thin;
       else mesh.castShadow = solid > 0.6;
     };
