@@ -1,9 +1,10 @@
 """Paint one team's car for `/ghost`, as a flat sheet the car shader looks up.
 
 A livery is written in the pixels of the real car's side view (1920 across, nose
-to the left). Colour blocks are drawn as shapes, so they come out clean. Logos
-are lifted from the picture: whatever is not the paint behind them is logo. The
-picture itself never reaches the car, because its light is baked in.
+to the left). Colour blocks are drawn as shapes, so they come out clean. Badges
+are lifted from the picture: whatever is not the paint behind them is badge. The
+wheel faces are the picture's own. The rest of it never reaches the car, because
+its light is baked in.
 
 The layout must match `frontend/src/components/ghost/scene/livery.ts`.
 """
@@ -28,7 +29,7 @@ WING_AT, WING_SCALE, WING_HALF, WING_FROM, WING_TO = 1764, 400, 0.95, 2.0, 2.7
 FLAP_AT, FLAP_SCALE, FLAP_HALF, FLAP_TALL = (768, 1764), 880, 0.52, 0.16
 BLOCKS_AT, BLOCKS_SCALE = (1690, 1764), 256
 RIM_AT, RIM_SIZE = (2644, 0), 426
-NUMBERS_AT, NUMBER_CELL = (2646, 430), (212, 140)
+NUMBERS_AT, NUMBER_CELL, NUMBER_ROWS = (2646, 430), (212, 140), 3
 SPUN_AT = (2644, 856)
 SWATCH_AT = (2644, 880)
 TYRE_AT, TYRE_OUT, TYRE_ROUND = (2784, 880), 288, 850
@@ -330,6 +331,8 @@ class Livery:
                 continue
             art = self._figure(str(number), font, colour, slant, edge)
             row, column = divmod(len(self.numbers), 2)
+            if row >= NUMBER_ROWS:
+                raise ValueError(f"no room on the sheet for number {number}: it holds {NUMBER_ROWS * 2} figures, two a driver")
             x = NUMBERS_AT[0] + column * NUMBER_CELL[0]
             y = NUMBERS_AT[1] + row * NUMBER_CELL[1]
             self.numbers.append(art)

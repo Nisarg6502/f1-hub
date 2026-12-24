@@ -235,6 +235,8 @@ export class GhostRuntime {
   private readonly wings = new WeakMap<LapPlayer, ReturnType<typeof wingMoves>>();
   /** The driven car's own switch. */
   private flaps = new WingSwitch();
+  /** The camera to go back to after the film. */
+  private unfilmed: CameraId = "director";
   private readonly drawn = new Set<(canvas: HTMLCanvasElement) => void>();
   state: GhostState;
 
@@ -750,9 +752,16 @@ export class GhostRuntime {
 
   /* ---------------- The frame ---------------- */
 
-  /** How fast the lap is running, against the real thing. */
+  /** How fast the lap is running, against the real thing. A film keeps its own time. */
   get pace(): number {
-    return this.driving ? 1 : this.state.rate * (this.state.camera === "cinema" ? this.view.pace : 1);
+    return this.driving ? 1 : this.state.camera === "cinema" ? this.view.pace : this.state.rate;
+  }
+
+  /** Into the film, or back out to whichever camera it was. */
+  film(on = this.state.camera !== "cinema") {
+    if (on === (this.state.camera === "cinema")) return;
+    if (on) this.unfilmed = this.state.camera;
+    this.set(on ? { camera: "cinema", playing: true } : { camera: this.unfilmed });
   }
 
   /** Called with the canvas once each frame has been drawn on it. */
@@ -880,13 +889,13 @@ export class GhostRuntime {
     if (car.onGrass) frame.y += Math.sin(car.progress * 1.9) * 0.025 + Math.sin(car.progress * 3.1) * 0.02;
     frame.rolled = car.progress;
 
+    // Paused, the wings stay where they are, and standing still is not
+    // somewhere the car has been.
+    if (!this.state.playing) return;
     this.flaps.step(zoneAt(this.zones, sample.s, this.road.length), sample.throttle, car.brake > 0.02);
     const swing = dt / SWING;
     frame.front = Math.max(0, Math.min(1, frame.front + (this.flaps.open ? swing : -swing)));
     frame.rear = this.payload.wings?.slippery ? 0 : frame.front;
-
-    // Standing still while paused is not somewhere the car has been.
-    if (!this.state.playing) return;
     this.trailClock += dt;
     while (this.trailClock >= 1 / TRAIL_RATE) {
       this.trailClock -= 1 / TRAIL_RATE;

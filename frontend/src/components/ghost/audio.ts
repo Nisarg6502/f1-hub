@@ -147,6 +147,8 @@ export class GhostAudio {
   private wind: { filter: BiquadFilterNode; gain: GainNode } | null = null;
   private rain: { filter: BiquadFilterNode; gain: GainNode } | null = null;
   private limiter: DynamicsCompressorNode | null = null;
+  /** Where a recording listens. One is enough for as many as are made. */
+  private tape: MediaStreamAudioDestinationNode | null = null;
   private tyres: { filter: BiquadFilterNode; gain: GainNode } | null = null;
   private hiss: AudioBuffer | null = null;
   private cut = -1;
@@ -198,9 +200,11 @@ export class GhostAudio {
   /** The sound as it is now, for a recording. */
   track(): MediaStreamTrack | null {
     if (!this.context || !this.limiter) return null;
-    const out = this.context.createMediaStreamDestination();
-    this.limiter.connect(out);
-    return out.stream.getAudioTracks()[0] ?? null;
+    if (!this.tape) {
+      this.tape = this.context.createMediaStreamDestination();
+      this.limiter.connect(this.tape);
+    }
+    return this.tape.stream.getAudioTracks()[0] ?? null;
   }
 
   setMuted(muted: boolean) {
@@ -220,6 +224,7 @@ export class GhostAudio {
   dispose() {
     void this.context?.close();
     this.context = null;
+    this.tape = null;
     this.voices = [];
   }
 

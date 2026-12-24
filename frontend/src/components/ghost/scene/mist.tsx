@@ -114,7 +114,7 @@ const MARCH = /* glsl */ `
     // And low sheets, out sideways from all four tyres.
     float hug = x - 0.92;
     float sheet = smoothstep(-0.12, 0.05, hug) * exp(-max(hug, 0.0) * 1.15)
-      * smoothstep(0.24 + 0.36 * max(hug, 0.0), 0.0, up);
+      * (1.0 - smoothstep(0.0, 0.24 + 0.36 * max(hug, 0.0), up));
     sheet *= smoothstep(-3.5, -2.9, b) * exp(-max(b, 0.0) * 0.11) * (b < -0.6 ? 0.55 * exp(-(b + 3.0) * 0.4) + 0.12 : 1.0);
 
     // The cloud was left where it was thrown, carried on a little, and has been
@@ -137,7 +137,7 @@ const MARCH = /* glsl */ `
     amount *= 1.0 * exp(-after * 0.075) + 0.24 * exp(-age * 0.9);
     float spat = clamp(sheet * 1.5 - (1.0 - streak.g) * 0.85, 0.0, 1.0);
     amount += spat * 2.4;
-    amount *= thrown * thrown * smoothstep(3.0, 2.1, age);
+    amount *= thrown * thrown * (1.0 - smoothstep(2.1, 3.0, age));
     return vec4(amount, max(out_ - 0.6, 0.0), v, tall);
   }
 

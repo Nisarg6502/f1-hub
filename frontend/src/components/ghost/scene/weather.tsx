@@ -136,7 +136,7 @@ export function Droplets({ air, wakes, each }: { air: AirUniforms; wakes: WakeUn
           float wide = clamp(fat, tall * 0.0012, tall * 0.0042);
           mv.xy += vec2(-along2.y, along2.x) * position.y * wide * 2.0;
           vAlpha = thrown * min(1.0, age * 45.0) * gPow(1.0 - age / life, 1.2) * min(fat / wide, 1.0)
-            * mix(0.16, 0.55, aSeed.z) * smoothstep(0.8, 5.0, far) * smoothstep(120.0, 50.0, far);
+            * mix(0.16, 0.55, aSeed.z) * smoothstep(0.8, 5.0, far) * (1.0 - smoothstep(50.0, 120.0, far));
           vec3 light = mix(uHorizon, uZenith, 0.4) * 1.15 + uSunLight * 0.10 * (1.0 - 0.8 * uCloud) + lampScatter(at) * 0.20;
           vec3 off = at - uTail[c].xyz;
           light += vec3(1.0, 0.04, 0.02) * uTail[c].w * 0.30 / (0.12 + dot(off, off));
@@ -279,7 +279,7 @@ function rainMaterial(air: AirUniforms): ShaderMaterial {
         vFar = -a.z;
         float edge = max(max(abs(local.x), abs(local.z)) / 15.0, abs(local.y) / 7.5);
         // Spread over its streak, a drop gets fainter the faster it goes past.
-        vAlpha = uRain * smoothstep(1.0, 0.72, edge) * smoothstep(0.5, 2.2, vFar)
+        vAlpha = uRain * (1.0 - smoothstep(0.72, 1.0, edge)) * smoothstep(0.5, 2.2, vFar)
           * clamp(real / wide, 0.12, 1.0) * mix(0.10, 0.85, aSeed.w * aSeed.w * aSeed.w) * clamp(most / length_ * 1.6, 0.30, 1.0);
         vec3 ray = normalize(at - uCam);
         float lamps = 0.0;

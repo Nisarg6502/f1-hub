@@ -144,7 +144,7 @@ export default async function GhostIndexPage() {
           the grip.
         </p>
         <p className="mt-3">
-          The cars wear their teams&rsquo; 2026 colours, redrawn from pictures of the real ones, so a sponsor may differ from
+          The cars wear their teams&rsquo; 2026 colours and badges, copied from pictures of the real ones, so a sponsor may differ from
           race to race. Team and sponsor names and logos belong to their owners, who have nothing to do with this site.
         </p>
         <p className="mt-3">

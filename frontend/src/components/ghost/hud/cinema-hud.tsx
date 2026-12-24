@@ -3,26 +3,30 @@
 import { useEffect, useRef, useState } from "react";
 import { CloudRain, Download, Maximize, Pause, Play, RotateCcw, Sun, Volume2, VolumeX, X } from "lucide-react";
 
-import { isRaining, otherWeather, weatherWords } from "@/lib/ghost/conditions";
+import { forShow, otherWeather, weatherWords } from "@/lib/ghost/conditions";
 import { formatGap, formatLap } from "@/lib/ghost/lap";
 import type { GhostAudio } from "../audio";
-import { canClip, CLIP_SECONDS, recordClip, SCOPE, type Clip } from "../clip";
+import { BARS, canClip, CLIP_SECONDS, recordClip, SCOPE, type Clip } from "../clip";
 import { RUN_IN, type GhostRuntime } from "../runtime";
 import { PANEL, RoundButton, useEachFrame, useGhost, write } from "./shared";
+import { everyone } from "./tower";
 import { changeWeather, toggleFullscreen } from "./watch-hud";
 
 /** Seconds without the mouse moving before the controls go. */
 const IDLE = 2600;
 /** Half of what is left over on a screen taller than the picture, within reason on a phone. */
-const BAR = { height: `clamp(0px, calc((100dvh - 100vw / ${SCOPE}) / 2), 14dvh)` };
+const BAR = { height: `clamp(0px, calc((100dvh - 100vw / ${SCOPE}) / 2), ${BARS}dvh)` };
+/** Names in the corner, the car in focus always among them. */
+const NAMES = 5;
 
 /**
  * The lap as a film: wide, dark at the top and bottom, and almost nothing
  * written on it. Move the mouse, tap, or press a key and the controls come back.
+ * `clean` takes the writing and the controls away for good, but goes on filming.
  */
 export function CinemaHud({
-  runtime, audio, muted, onMute, onLeave,
-}: { runtime: GhostRuntime; audio: GhostAudio; muted: boolean; onMute: () => void; onLeave: () => void }) {
+  runtime, audio, clean, muted, onMute, onLeave,
+}: { runtime: GhostRuntime; audio: GhostAudio; clean: boolean; muted: boolean; onMute: () => void; onLeave: () => void }) {
   const state = useGhost(runtime);
   const { payload } = runtime;
   const [awake, setAwake] = useState(true);
@@ -54,6 +58,29 @@ export function CinemaHud({
   }, []);
   useEffect(() => () => clip?.drop(), [clip]);
 
+  const showing = !clean && (awake || !state.playing || clip !== null);
+  const asleep = useRef(false);
+  useEffect(() => { asleep.current = !showing; }, [showing]);
+  useEffect(() => {
+    // The tap that brings the controls back must not also press the one that
+    // happened to be under the finger.
+    let woke = false;
+    const down = () => { woke = asleep.current; };
+    const click = (event: MouseEvent) => {
+      // A key pressed on a button is a click with no presses counted.
+      if (!woke || event.detail === 0) return;
+      woke = false;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("click", click, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("click", click, true);
+    };
+  }, []);
+
   useEachFrame(runtime, (dt) => {
     const { t, end, hero } = runtime;
     // Up out of black at the start, and back down into it at the end.
@@ -72,11 +99,10 @@ export function CinemaHud({
   });
 
   const { hero } = runtime;
-  const cars = runtime.actors.filter((actor) => actor === hero || state.visible.includes(actor.id)).slice(0, 5);
-  const showing = awake || !state.playing || clip !== null;
+  const running = everyone(runtime).filter((actor) => runtime.onTrack().includes(actor));
+  const cars = running.indexOf(hero) < NAMES ? running.slice(0, NAMES) : [...running.slice(0, NAMES - 1), hero];
   const raining = otherWeather(runtime.conditions) === "rain";
   const WeatherIcon = raining ? CloudRain : Sun;
-  const about = `${hero.name}, ${payload.raceName}, ${formatLap(hero.player.seconds)}`;
 
   const film = () => {
     if (clip) {
@@ -87,12 +113,15 @@ export function CinemaHud({
     runtime.set({ playing: true });
     const next = recordClip(runtime, {
       sound: audio.track(),
-      credit: `${about}   APEX ghost laps`,
+      credit: () => {
+        const pretend = forShow(runtime.state.weather);
+        return `${hero.name}, ${payload.raceName}, ${formatLap(hero.player.seconds)}${pretend ? `, ${pretend.toLowerCase()}` : ""}   APEX ghost laps`;
+      },
       name: `${payload.season}-${hero.label}-${payload.circuitId}`.toLowerCase(),
       onProgress: (done) => { if (reel.current) reel.current.style.transform = `scaleX(${done})`; },
       onEnd: (saved) => {
         setClip(null);
-        setNote(saved ? "Saved to your downloads" : "Not saved");
+        setNote(saved ? "Sent to your downloads" : "Not saved");
       },
     });
     if (next) setClip(next);
@@ -105,7 +134,7 @@ export function CinemaHud({
       <div aria-hidden="true" className="absolute inset-x-0 top-0 bg-black" style={BAR} />
       <div aria-hidden="true" className="absolute inset-x-0 bottom-0 bg-black" style={BAR} />
 
-      <div className="pointer-events-none absolute inset-0 flex flex-col" style={{ paddingBlock: BAR.height }}>
+      <div className={`pointer-events-none absolute inset-0 flex-col ${clean ? "hidden" : "flex"}`} style={{ paddingBlock: BAR.height }}>
         <ol
           aria-label="Gaps"
           className="ml-[max(20px,env(safe-area-inset-left))] mt-5 grid w-max grid-cols-[14px_auto_auto] gap-x-2.5 gap-y-1 text-[12px] font-semibold tabular-nums text-white/80 [text-shadow:0_1px_8px_rgba(0,0,0,.8)] sm:ml-10 sm:mt-8 sm:text-[13px]"
@@ -129,13 +158,14 @@ export function CinemaHud({
           <p className="font-headline text-[clamp(26px,4.4vw,60px)] font-extrabold leading-none tracking-[-0.03em] text-white">{hero.name}</p>
           <p className="mt-2 text-[15px] text-white/80 sm:text-lg">
             {payload.raceName}, {formatLap(hero.player.seconds)}
-            {isRaining(runtime.conditions, state.weather) && weatherWords(runtime.conditions, state.weather)}
+            {weatherWords(runtime.conditions, state.weather)}
           </p>
         </div>
       </div>
 
       <div
-        className={`absolute inset-x-0 bottom-0 flex min-h-[64px] flex-wrap items-center gap-2 px-5 pb-[max(10px,env(safe-area-inset-bottom))] pt-2 transition-opacity duration-300 focus-within:opacity-100 sm:gap-3 sm:px-10 ${showing ? "opacity-100" : "pointer-events-none opacity-0"}`}
+        inert={clean}
+        className={`absolute inset-x-0 bottom-0 flex min-h-[64px] flex-wrap items-center gap-2 px-5 pb-[max(10px,env(safe-area-inset-bottom))] pt-2 transition-opacity duration-300 has-[:focus-visible]:opacity-100 sm:gap-3 sm:px-10 ${showing ? "opacity-100" : "pointer-events-none opacity-0"}`}
       >
         <RoundButton label={state.playing ? "Pause" : "Play"} onClick={() => runtime.togglePlay()}>
           {state.playing ? <Pause size={19} /> : <Play size={19} className="translate-x-px" />}
@@ -156,7 +186,7 @@ export function CinemaHud({
           >
             {clip && <span ref={reel} aria-hidden="true" className="absolute inset-0 origin-left bg-primary-container/45" style={{ transform: "scaleX(0)" }} />}
             <Download size={17} className="relative" />
-            <span className="relative">{clip ? "Stop recording" : `Save ${CLIP_SECONDS} seconds`}</span>
+            <span className="relative">{clip ? "Cancel" : `Save ${CLIP_SECONDS} seconds`}</span>
           </button>
         )}
         <span role="status" className="text-[13px] text-warm-200">{note}</span>

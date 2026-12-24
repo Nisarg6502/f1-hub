@@ -10,10 +10,13 @@ import type { GhostRuntime } from "./runtime";
 
 /** The shape of the picture. */
 export const SCOPE = 2.39;
+/** The most of the screen each black bar takes, in hundredths, so a phone held upright gets a tall picture. */
+export const BARS = 14;
 export const CLIP_SECONDS = 15;
 
 /** What to record as, best first. Only the newest browsers write MP4. */
 const FORMATS = [
+  "video/mp4;codecs=avc1.64002A,mp4a.40.2",
   "video/mp4;codecs=avc1.640028,mp4a.40.2",
   "video/mp4",
   "video/webm;codecs=vp9,opus",
@@ -35,7 +38,8 @@ export interface Clip {
 
 export function recordClip(runtime: GhostRuntime, options: {
   sound: MediaStreamTrack | null;
-  credit: string;
+  /** The line in the corner, asked for every frame. */
+  credit: () => string;
   name: string;
   /** 0 to 1, a few times a second. */
   onProgress: (done: number) => void;
@@ -47,12 +51,19 @@ export function recordClip(runtime: GhostRuntime, options: {
   if (!type || !pen) return null;
 
   let recorder: MediaRecorder | null = null;
-  let started = 0, last = 0, over = false;
+  // Counted while there is something moving to film: not while the lap is
+  // paused, nor behind another tab.
+  let spent = 0, last = 0, over = false;
+  const face = getComputedStyle(document.body).fontFamily;
+  const rest = () => { if (recorder?.state === "recording") recorder.pause(); };
+  const away = () => { if (document.hidden) rest(); };
+  document.addEventListener("visibilitychange", away);
   const parts: Blob[] = [];
   const stop = (keep: boolean) => {
     if (over) return;
     over = true;
     letGo();
+    document.removeEventListener("visibilitychange", away);
     if (recorder && recorder.state !== "inactive") {
       recorder.onstop = () => {
         recorder!.stream.getVideoTracks().forEach((track) => track.stop());
@@ -64,21 +75,33 @@ export function recordClip(runtime: GhostRuntime, options: {
   };
 
   const letGo = runtime.onDrawn((screen) => {
-    const now = performance.now();
-    // Sixty a second at most, however fast the screen is.
-    if (now - last < 15) return;
-    last = now;
-    if (!recorder) {
-      paper.width = Math.min(1920, Math.round(screen.width / 2) * 2);
-      paper.height = Math.round(paper.width / SCOPE / 2) * 2;
+    if (!runtime.state.playing) {
+      rest();
+      return;
     }
-    // On a tall screen the sides go, on a wide one the top and bottom.
-    const wide = Math.min(screen.width, screen.height * SCOPE), tall = wide / SCOPE;
+    const now = performance.now(), since = now - last;
+    // Sixty a second at most, however fast the screen is.
+    if (since < 15) return;
+    last = now;
+    // What the black bars leave, less the sides of a very wide screen.
+    const wide = Math.min(screen.width, screen.height * SCOPE);
+    const tall = Math.min(screen.height, Math.max(wide / SCOPE, screen.height * (1 - BARS / 50)));
+    if (!recorder) {
+      paper.width = Math.round(Math.min(1920, wide) / 2) * 2;
+      paper.height = Math.round((paper.width * tall) / wide / 2) * 2;
+    }
     pen.drawImage(screen, (screen.width - wide) / 2, (screen.height - tall) / 2, wide, tall, 0, 0, paper.width, paper.height);
-    const size = Math.round(paper.height * 0.027);
-    pen.font = `600 ${size}px ${getComputedStyle(document.body).fontFamily}`;
+    const credit = options.credit();
+    let size = Math.round(paper.height * 0.027);
+    pen.font = `600 ${size}px ${face}`;
+    // It has to fit across a tall picture too.
+    const excess = pen.measureText(credit).width / (paper.width - size * 2.8);
+    if (excess > 1) {
+      size /= excess;
+      pen.font = `600 ${size}px ${face}`;
+    }
     pen.fillStyle = "rgba(255,246,236,.78)";
-    pen.fillText(options.credit, size * 1.4, paper.height - size * 1.3);
+    pen.fillText(credit, size * 1.4, paper.height - size * 1.3);
 
     if (!recorder) {
       const stream = paper.captureStream(60);
@@ -93,9 +116,9 @@ export function recordClip(runtime: GhostRuntime, options: {
         stop(false);
         return;
       }
-      started = now;
-    }
-    const done = (now - started) / 1000 / CLIP_SECONDS;
+    } else if (recorder.state === "paused") recorder.resume();
+    else spent += since;
+    const done = spent / 1000 / CLIP_SECONDS;
     options.onProgress(Math.min(1, done));
     if (done >= 1) stop(true);
   });

@@ -54,7 +54,7 @@ export function Instruments({ runtime, className = "" }: { runtime: GhostRuntime
         <div className="text-right">
           {runtime.hasWingZones && (
             <span ref={flat} className="mb-2 block whitespace-nowrap text-[11px] font-bold text-[#58e08a] transition-opacity duration-150" style={{ opacity: 0.28 }}>
-              Wings flat
+              {runtime.payload.wings?.slippery ? "Front wing flat" : "Wings flat"}
             </span>
           )}
           <span ref={gear} className="block font-headline text-[40px] font-bold leading-[0.85] tabular-nums text-flame-light">1</span>

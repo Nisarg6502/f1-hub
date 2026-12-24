@@ -7,7 +7,7 @@ import { formatGap, formatLap } from "@/lib/ghost/lap";
 import type { Actor, GhostRuntime } from "../runtime";
 import { PANEL, useEachFrame, useGhost, write } from "./shared";
 
-function everyone(runtime: GhostRuntime): Actor[] {
+export function everyone(runtime: GhostRuntime): Actor[] {
   return [runtime.guest, runtime.you, ...runtime.actors]
     .filter((actor): actor is Actor => actor !== null)
     .sort((a, b) => a.player.seconds - b.player.seconds);

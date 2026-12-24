@@ -200,7 +200,7 @@ const FILM = /* glsl */ `
       d.x *= 0.85 + 0.35 * fHash(who + 4.4);
       float k = length(d) / max(r, 1e-4);
       if (k > 1.0) continue;
-      float body = smoothstep(1.0, 0.55, k) * (1.0 - blown * 0.6);
+      float body = (1.0 - smoothstep(0.55, 1.0, k)) * (1.0 - blown * 0.6);
       if (body > best.z) best = vec3(at - d / screen * (9.0 + 14.0 * k * k), body);
     }
     return best;

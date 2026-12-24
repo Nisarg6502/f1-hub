@@ -413,8 +413,12 @@ def keep_wings(payload: dict, path: Path) -> dict:
         return payload
     old = json.loads(path.read_text(encoding="utf-8"))
     # They are in metres round the lap, so a road of another length has other zones.
-    if old.get("wings") and abs(old["track"]["length_m"] - payload["track"]["length_m"]) < 1:
+    if not old.get("wings"):
+        return payload
+    if abs(old["track"]["length_m"] - payload["track"]["length_m"]) < 1:
         payload["wings"] = old["wings"]
+    else:
+        print(f"  {path.name}: the road is another length now, so its wing zones are gone. Run build_ghost_wings.py for it.")
     return payload
 
 

@@ -557,7 +557,9 @@ side view. Big areas of colour are drawn as shapes, so they stay sharp up close.
 Badges are lifted off the picture (`logo`), traced where they touch something
 dark (`art`), or set in type where the picture hides them (`write`). The noses,
 wings and helmets were matched by eye to photographs from the 2026 races. A mid-season
-driver only needs a `driver(...)` line; without one the car has no number.
+driver only needs a `driver(...)` line; without one the car has no number. A sheet
+holds three drivers. The lettering uses fonts that come with Windows (`ariblk.ttf`,
+`arialbd.ttf`), so run it there or put them where Pillow looks.
 
 Team and sponsor names and logos are their owners' trademarks. Take this folder
 and `liveries.json` entries away and those cars fall back to this site's design.

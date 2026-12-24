@@ -20,7 +20,7 @@ import { DriveHud } from "./hud/drive-hud";
 import { ResultCard } from "./hud/result-card";
 import { useEachFrame, useGhost } from "./hud/shared";
 import { changeWeather, nextCamera, WatchHud } from "./hud/watch-hud";
-import { GhostRuntime, type CameraId } from "./runtime";
+import { GhostRuntime } from "./runtime";
 import { loadGhostScenery } from "./scenery";
 
 // three.js is most of a megabyte. The title appears without waiting for it.
@@ -181,13 +181,7 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     runtime.startDrive();
   }, [audio, runtime]);
-  /** Into the film and back out to whichever camera it was. */
-  const camera = useRef<CameraId>("director");
-  const film = useCallback(() => {
-    const now = runtime.state.camera;
-    if (now !== "cinema") camera.current = now;
-    runtime.set(now === "cinema" ? { camera: camera.current } : { camera: "cinema", playing: true });
-  }, [runtime]);
+  const film = useCallback(() => runtime.film(), [runtime]);
   const pause = useCallback(() => runtime.set({ playing: false }), [runtime]);
   const leave = useCallback(() => {
     runtime.watch({
@@ -279,8 +273,8 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
         {ready && state.mode === "intro" && (
           <TitleCard runtime={runtime} entry={entry} muted={muted} onMute={() => setMuted(!muted)} onWatch={() => { audio.setMuted(muted); watch(); }} onFilm={() => { audio.setMuted(muted); watch(); film(); }} onDrive={() => { audio.setMuted(muted); brief(); }} />
         )}
-        {filming && !clean && (
-          <CinemaHud runtime={runtime} audio={audio} muted={muted} onMute={mute} onLeave={film} />
+        {filming && (
+          <CinemaHud runtime={runtime} audio={audio} clean={clean} muted={muted} onMute={mute} onLeave={film} />
         )}
         {state.mode === "watch" && !filming && !clean && (
           <WatchHud runtime={runtime} muted={muted} onMute={mute} onDrive={() => { runtime.set({ playing: false }); brief(); }} />

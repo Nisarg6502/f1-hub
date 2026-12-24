@@ -201,13 +201,13 @@ def main() -> int:
         worst = float(np.quantile(off, 0.95))
         good = worst <= WORST_FIT_M
         failed |= not good
-        print(f"R{round_:<2} {payload['circuitId']:15} fit {np.median(off):4.1f} m, 95% {worst:4.1f} m {'' if good else 'NOT USED'}")
+        print(f"R{round_:<2} {payload['circuitId']:15} fit {np.median(off):4.1f} m, 95% {worst:4.1f} m {'' if good else 'NOT USED, what was there is kept'}")
         print("    normal", normal)
         print("    low   ", low, flush=True)
-        if args.write:
+        if args.write and good:
             payload["wings"] = {
                 "normal": normal, "low": low, "slippery": round_ in SLIPPERY, "fit_m": round(float(np.median(off)), 1),
-            } if good else None
+            }
             path.write_text(json.dumps(payload, separators=(",", ":"), ensure_ascii=False), encoding="utf-8", newline="\n")
     return 1 if failed else 0
 

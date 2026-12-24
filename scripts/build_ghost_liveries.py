@@ -6,7 +6,8 @@
 `<folder>` holds `<Team>-left.webp`: the pictures the teams page uses, from the
 site's own `f1-scratch-assets` bucket (`cars/`).
 Writes `frontend/public/ghost/liveries/<Team>.webp`, and where each driver's
-numbers go in `frontend/src/lib/ghost/liveries.json`.
+numbers go in `frontend/src/lib/ghost/liveries.json`. With `--out`, both go in
+that folder instead and the site is left alone.
 """
 
 from __future__ import annotations
@@ -52,12 +53,13 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    known = json.loads(LIST.read_text(encoding="utf-8")) if LIST.exists() else {}
+    listing = LIST if args.out == OUT else args.out / LIST.name
+    known = json.loads(listing.read_text(encoding="utf-8")) if listing.exists() else {}
     teams = args.only or list(TEAMS)
     with ProcessPoolExecutor(3) as pool:
         for team, entry in zip(teams, pool.map(partial(paint, args.pictures, args.out), teams)):
             known[NAMES.get(team, team)] = entry
-    LIST.write_text(json.dumps(dict(sorted(known.items())), separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
+    listing.write_text(json.dumps(dict(sorted(known.items())), separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
     return 0
 
 

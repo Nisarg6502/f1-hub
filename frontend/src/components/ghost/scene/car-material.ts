@@ -230,7 +230,7 @@ export function carMaterial(
       if (${is(PART.light)}) {
         // Rows of small lights, not a glowing tile.
         vec2 led = fract(vBody.xy * 58.0) - 0.5;
-        float lit = mix(smoothstep(0.42, 0.12, length(led)) * 2.4, 1.0, smoothstep(0.3, 0.9, fwidth(vBody.x) * 58.0));
+        float lit = mix((1.0 - smoothstep(0.12, 0.42, length(led))) * 2.4, 1.0, smoothstep(0.3, 0.9, fwidth(vBody.x) * 58.0));
         totalEmissiveRadiance += vec3(1.0, 0.006, 0.004) * lit * (0.05 + 1.9 * uBeacon + 1.1 * uBrake);
       } else if (${is(PART.screen)}) {
         totalEmissiveRadiance += vec3(0.10, 0.55, 0.75) * 0.35;
