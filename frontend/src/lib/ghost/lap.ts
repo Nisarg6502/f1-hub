@@ -162,13 +162,18 @@ export class LapPlayer {
     return Math.min(MAX_RPM, Math.max(4200, this.speedAt(t) * ratio));
   }
 
+  pedalsAt(t: number): { throttle: number; braking: boolean } {
+    const near = Math.min(this.count - 1, Math.max(0, Math.round(t / this.dt)));
+    return { throttle: this.channel(this.lap.th, t), braking: this.lap.br[near] === 1 };
+  }
+
   sample(t: number, out: LapSample): LapSample {
     out.s = this.distanceAt(t);
     out.lat = this.lateralAt(t);
     out.speed = this.speedAt(t);
-    out.throttle = this.channel(this.lap.th, t);
-    const near = Math.min(this.count - 1, Math.max(0, Math.round(t / this.dt)));
-    out.braking = this.lap.br[near] === 1;
+    const { throttle, braking } = this.pedalsAt(t);
+    out.throttle = throttle;
+    out.braking = braking;
     out.gear = this.gearAt(t);
     out.rpm = this.rpmAt(t);
     out.finished = t >= this.seconds;

@@ -14,12 +14,19 @@ import CameraRig from "./cameras";
 import Cars from "./cars";
 import { Film, Shutter } from "./film";
 import { Mirror } from "./mirror";
-import { Rain, Sparks, Spray } from "./weather";
+import { Mist, useWakes, Wakes } from "./mist";
+import { Droplets, Rain, Sparks } from "./weather";
 import World, { type Quality, type WorldData } from "./world";
 
 /** Moves the clock before anything reads it. */
 function Clock({ runtime }: { runtime: GhostRuntime }) {
   useFrame((_, delta) => runtime.tick(delta), -3);
+  return null;
+}
+
+/** Says when a frame is finished, for anything that wants a copy of it. */
+function Drawn({ runtime }: { runtime: GhostRuntime }) {
+  useFrame(({ gl }) => runtime.show(gl.domElement), 2);
   return null;
 }
 
@@ -91,9 +98,17 @@ function Warm({ composer, onReady }: { composer: RefObject<Composer | null>; onR
     const before = gl.getRenderTarget();
     gl.setRenderTarget(buffer);
     const waiting = new Set<Material>(gl.compile(scene, camera));
-    for (const pass of (composer.current?.passes ?? []) as unknown as { scene: Scene | null; camera: Camera; renderToScreen: boolean }[]) {
+    const passes = (composer.current?.passes ?? []) as unknown as {
+      scene: Scene | null; camera: Camera; renderToScreen: boolean; effects?: { asides?: Scene[] }[];
+    }[];
+    for (const pass of passes) {
       gl.setRenderTarget(pass.renderToScreen ? null : buffer);
       if (pass.scene) gl.compile(pass.scene, pass.camera).forEach((material) => waiting.add(material));
+      // The mist and the rain are drawn to one side, by effects of their own.
+      gl.setRenderTarget(buffer);
+      for (const aside of (pass.effects ?? []).flatMap((effect) => effect.asides ?? [])) {
+        gl.compile(aside, camera).forEach((material) => waiting.add(material));
+      }
     }
     gl.setRenderTarget(before);
     const started = performance.now();
@@ -140,6 +155,7 @@ export default function GhostCanvas({
   const state = useSyncExternalStore(runtime.subscribe, runtime.get, runtime.get);
   const ids = Array.from(new Set([state.hero, ...state.visible]));
   const composer = useRef<Composer>(null);
+  const wakes = useWakes();
   const grain = useMemo(() => grainTexture(128), []);
   useEffect(() => () => grain.dispose(), [grain]);
 
@@ -153,16 +169,18 @@ export default function GhostCanvas({
   const lens = useMemo(
     () => world && (
       <EffectComposer ref={composer} enabled={warm} multisampling={strain < (high ? 2 : 1) ? 4 : 0}>
+        <Mist air={world.air} wakes={wakes} steps={high ? 44 : 26} rows={high ? [540, 460, 360, 270][strain] : [300, 260, 220, 180][strain]} />
         <Shutter runtime={runtime} taps={high ? (strain < 2 ? 14 : 9) : 6} still={reducedMotion} />
         {strain < 3 ? (
           <Bloom intensity={0.42} luminanceThreshold={1.15} luminanceSmoothing={0.5} mipmapBlur radius={0.72} />
         ) : (
           <></>
         )}
+        <Rain runtime={runtime} air={world.air} count={high ? 4200 : 1300} still={reducedMotion} />
         <Film runtime={runtime} air={world.air} grain={grain} still={reducedMotion} />
       </EffectComposer>
     ),
-    [world, warm, strain, high, runtime, reducedMotion, grain],
+    [world, warm, strain, high, runtime, reducedMotion, grain, wakes],
   );
 
   useEffect(() => {
@@ -186,14 +204,15 @@ export default function GhostCanvas({
       {shown && <PerformanceMonitor onDecline={() => setStrain((value) => Math.min(3, value + 1))} flipflops={4} />}
       {!warm && <Hold />}
       <Clock runtime={runtime} />
+      <Drawn runtime={runtime} />
       <World runtime={runtime} scenery={scenery} quality={wanted} onReady={ready} />
       {world && (
         <>
           <Cars runtime={runtime} ids={ids} air={world.air} fine={high} />
           <Sparks runtime={runtime} air={world.air} />
           <CameraRig runtime={runtime} shots={world.shots} reducedMotion={reducedMotion} />
-          <Spray runtime={runtime} air={world.air} quality={high && strain < 2 ? "high" : "low"} />
-          <Rain runtime={runtime} air={world.air} count={high ? 5200 : 1500} still={reducedMotion} />
+          <Wakes runtime={runtime} air={world.air} wakes={wakes} most={high ? (strain < 2 ? 4 : 3) : 2} />
+          <Droplets air={world.air} wakes={wakes} each={high ? 1500 : 420} />
           <Mirror runtime={runtime} uniforms={world.uniforms} size={strain === 0 ? 0.5 : 0.36} on={warm && high && strain < 3} />
           {warm ? <Shown onReady={show} /> : <Warm composer={composer} onReady={warmed} />}
           <OwnDepths composer={composer} />

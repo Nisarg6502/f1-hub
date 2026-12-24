@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { ArrowLeft, Play, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, Clapperboard, Play, Volume2, VolumeX } from "lucide-react";
 
 import { forShow, isRaining, otherWeather } from "@/lib/ghost/conditions";
 import { formatLap } from "@/lib/ghost/lap";
@@ -86,13 +86,14 @@ function Provenance({ laps }: { laps: readonly GhostLap[] }) {
 }
 
 export function TitleCard({
-  runtime, entry, muted, onMute, onWatch, onDrive,
+  runtime, entry, muted, onMute, onWatch, onFilm, onDrive,
 }: {
   runtime: GhostRuntime;
   entry: GhostManifestEntry;
   muted: boolean;
   onMute: () => void;
   onWatch: () => void;
+  onFilm: () => void;
   onDrive: () => void;
 }) {
   const state = useGhost(runtime);
@@ -122,6 +123,7 @@ export function TitleCard({
               {pole.given} {pole.family}&rsquo;s pole lap, <span className="tabular-nums text-warm-100">{formatLap(pole.seconds)}</span>,{" "}
               {isRaining(runtime.conditions, "real") && "set in the rain, "}
               with the rest of qualifying on the road beside it. <Provenance laps={runtime.payload.laps} />
+              {runtime.hasWingZones && " No feed says when the wings move, so they open where the FIA\u2019s map allows it and the driver is flat out."}
             </>
           )}
           {pretend && ` ${pretend}: the times are real.`}
@@ -138,6 +140,7 @@ export function TitleCard({
               <QuietButton onClick={onDrive}>Drive against it</QuietButton>
             </>
           )}
+          <QuietButton onClick={onFilm}><Clapperboard size={18} />See it as a film</QuietButton>
           <button
             type="button"
             aria-pressed={!muted}

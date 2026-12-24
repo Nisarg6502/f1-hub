@@ -9,6 +9,7 @@
  * Browsers only allow sound after a click, so nothing is created until `start`.
  */
 
+import { isRaining } from "@/lib/ghost/conditions";
 import type { Actor, GhostRuntime } from "./runtime";
 
 const SPEED_OF_SOUND = 340;
@@ -101,7 +102,7 @@ class Voice {
   update(actor: Actor, runtime: GhostRuntime, dt: number, loudness: number) {
     const { sample, frame } = actor;
     const { view } = runtime;
-    const rate = runtime.driving ? 1 : runtime.state.rate;
+    const rate = runtime.pace;
     const now = this.context.currentTime;
     const dx = frame.x - view.x, dy = frame.y - view.y, dz = frame.z - view.z;
     const distance = Math.hypot(dx, dy, dz);
@@ -144,6 +145,10 @@ export class GhostAudio {
   private master: GainNode | null = null;
   private voices: Voice[] = [];
   private wind: { filter: BiquadFilterNode; gain: GainNode } | null = null;
+  private rain: { filter: BiquadFilterNode; gain: GainNode } | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
+  /** Where a recording listens. One is enough for as many as are made. */
+  private tape: MediaStreamAudioDestinationNode | null = null;
   private tyres: { filter: BiquadFilterNode; gain: GainNode } | null = null;
   private hiss: AudioBuffer | null = null;
   private cut = -1;
@@ -169,6 +174,8 @@ export class GhostAudio {
       this.voices = [0, 1, 2].map(() => new Voice(context, wave, this.hiss!, this.master!));
       this.wind = this.air("bandpass", 700, 0.5);
       this.tyres = this.air("bandpass", 1150, 3.5);
+      this.rain = this.air("highpass", 2600, 0.3);
+      this.limiter = limiter;
     }
     void this.context.resume();
     this.setMuted(this.muted);
@@ -190,6 +197,16 @@ export class GhostAudio {
     return { filter, gain };
   }
 
+  /** The sound as it is now, for a recording. */
+  track(): MediaStreamTrack | null {
+    if (!this.context || !this.limiter) return null;
+    if (!this.tape) {
+      this.tape = this.context.createMediaStreamDestination();
+      this.limiter.connect(this.tape);
+    }
+    return this.tape.stream.getAudioTracks()[0] ?? null;
+  }
+
   setMuted(muted: boolean) {
     this.muted = muted;
     if (this.context) this.master!.gain.setTargetAtTime(muted ? 0 : MASTER, this.context.currentTime, 0.04);
@@ -207,6 +224,7 @@ export class GhostAudio {
   dispose() {
     void this.context?.close();
     this.context = null;
+    this.tape = null;
     this.voices = [];
   }
 
@@ -270,6 +288,7 @@ export class GhostAudio {
       this.voices.forEach((voice) => voice.silence());
       this.wind!.gain.gain.setTargetAtTime(0, now, 0.05);
       this.tyres!.gain.gain.setTargetAtTime(0, now, 0.05);
+      this.rain!.gain.gain.setTargetAtTime(0, now, 0.05);
       return;
     }
     const hero = runtime.hero;
@@ -288,6 +307,11 @@ export class GhostAudio {
     const rush = Math.min(1, hero.sample.speed / 330);
     this.wind!.filter.frequency.setTargetAtTime(420 + rush * 1500, now, 0.08);
     this.wind!.gain.gain.setTargetAtTime(rush * rush * 0.26 * riding * map, now, 0.08);
+
+    const wet = isRaining(runtime.conditions, state.weather) ? 1 : 0;
+    // Rain on the helmet, and the hiss of the tyres through it going past.
+    const hiss = 0.016 + rush * (view.close ? 0.10 : 0.075 / (1 + away(hero) / 900));
+    this.rain!.gain.gain.setTargetAtTime(wet * hiss * map, now, 0.12);
 
     const car = runtime.car;
     const slide = car ? Math.max(0, car.load - 0.94) * 1.4 : 0;

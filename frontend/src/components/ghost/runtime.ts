@@ -30,6 +30,7 @@ import {
 import { LapRecorder, slotOnGrid, type GridResult } from "@/lib/ghost/result";
 import { emptyPose, Road, type RoadPose } from "@/lib/ghost/road";
 import type { GhostLap, GhostPayload } from "@/lib/ghost/types";
+import { RACER, SWING, VISITOR, wingAt, wingMoves, WingSwitch, zoneAt, zonesFor } from "@/lib/ghost/wings";
 import type { RoadPaint } from "./scene/materials";
 
 /** How many of the five reds are on, `t` seconds before (negative) the line. */
@@ -39,7 +40,7 @@ export function lightsLit(t: number): number {
 }
 
 export type Mode = "intro" | "watch" | "countdown" | "drive" | "result";
-export type CameraId = "director" | "chase" | "onboard" | "trackside" | "heli" | "map";
+export type CameraId = "director" | "cinema" | "chase" | "onboard" | "trackside" | "heli" | "map";
 
 /** Seconds of run-up shown before the line in the theatre. */
 export const RUN_IN = 3;
@@ -62,6 +63,9 @@ export interface CarFrame {
   roll: number;
   /** Metres rolled, for spinning the wheels. */
   rolled: number;
+  /** How flat the flaps on each wing are lying, 0 to 1. */
+  front: number;
+  rear: number;
 }
 
 export interface Actor {
@@ -134,7 +138,11 @@ const CLIP = new Matrix4();
 
 const emptyFrame = (): CarFrame => ({
   x: 0, y: 0, z: 0, fx: 1, fy: 0, fz: 0, ux: 0, uy: 1, uz: 0, steer: 0, pitch: 0, roll: 0, rolled: 0,
+  front: 0, rear: 0,
 });
+
+/** Seconds a car rolls on for after the line, at the most. */
+const AFTER = 12;
 
 export const YOU_COLOR = "#FFAE6A";
 export const GUEST_COLOR = "#C9A7FF";
@@ -187,6 +195,12 @@ export class GhostRuntime {
     cuts: 0,
     /** How exposed the lens is to the rain, 0 to 1. */
     glass: 0,
+    /** How shallow the focus is, 0 to 1. Null leaves it to the length of the lens. */
+    soft: null as number | null,
+    /** How much of the water between the lens and the car in focus to leave out, 0 to 1. */
+    clear: 0,
+    /** How fast the film is running: under 1 in its slow-motion shots. */
+    pace: 1,
     /** World to clip space, column major. */
     matrix: new Float32Array(16),
   };
@@ -217,10 +231,18 @@ export class GhostRuntime {
   private readonly ahead: RoadPose = emptyPose();
   private readonly listeners = new Set<Listener>();
   private readonly frames = new Set<(dt: number) => void>();
+  private readonly zones: readonly [number, number][];
+  private readonly wings = new WeakMap<LapPlayer, ReturnType<typeof wingMoves>>();
+  /** The driven car's own switch. */
+  private flaps = new WingSwitch(VISITOR);
+  /** The camera to go back to after the film. */
+  private unfilmed: CameraId = "director";
+  private readonly drawn = new Set<(canvas: HTMLCanvasElement) => void>();
   state: GhostState;
 
   constructor(readonly payload: GhostPayload) {
     this.road = new Road(payload.track);
+    this.zones = zonesFor(payload.wings);
     this.gap = wallGap(payload.circuitId);
     const seen = new Set<string>();
     this.actors = payload.laps.map((lap) => {
@@ -315,7 +337,9 @@ export class GhostRuntime {
   }
 
   /** Called by the camera once it has settled for this frame. */
-  setView(camera: PerspectiveCamera, shot: { close: boolean; cut: boolean; map: boolean; glass: number }) {
+  setView(camera: PerspectiveCamera, shot: {
+    close: boolean; cut: boolean; map: boolean; glass: number; soft: number | null; clear: number; pace: number;
+  }) {
     const { view } = this;
     view.x = camera.position.x;
     view.y = camera.position.y;
@@ -326,6 +350,9 @@ export class GhostRuntime {
     view.rz = e[2] / flat;
     view.close = shot.close;
     view.glass = shot.glass;
+    view.soft = shot.soft;
+    view.clear = shot.clear;
+    view.pace = shot.pace;
     if (shot.cut) {
       view.cut = true;
       view.cuts += 1;
@@ -522,6 +549,7 @@ export class GhostRuntime {
     this.wrongWay = 0;
     this.trailCount = 0;
     this.leftover = 0;
+    this.flaps = new WingSwitch(VISITOR);
     this.stopWinding();
     this.t = -COUNTDOWN;
     this.startProgress = 0;
@@ -724,6 +752,28 @@ export class GhostRuntime {
 
   /* ---------------- The frame ---------------- */
 
+  /** How fast the lap is running, against the real thing. A film keeps its own time. */
+  get pace(): number {
+    return this.driving ? 1 : this.state.camera === "cinema" ? this.view.pace : this.state.rate;
+  }
+
+  /** Into the film, or back out to whichever camera it was. */
+  film(on = this.state.camera !== "cinema") {
+    if (on === (this.state.camera === "cinema")) return;
+    if (on) this.unfilmed = this.state.camera;
+    this.set(on ? { camera: "cinema", playing: true } : { camera: this.unfilmed });
+  }
+
+  /** Called with the canvas once each frame has been drawn on it. */
+  onDrawn(listener: (canvas: HTMLCanvasElement) => void) {
+    this.drawn.add(listener);
+    return () => { this.drawn.delete(listener); };
+  }
+
+  show(canvas: HTMLCanvasElement) {
+    this.drawn.forEach((listener) => listener(canvas));
+  }
+
   tick(elapsed: number) {
     // A tab that was asleep should not teleport anybody.
     const dt = Math.min(0.05, Math.max(0, elapsed));
@@ -734,13 +784,14 @@ export class GhostRuntime {
       // By the real clock, so a slow machine waits no longer than a fast one.
       this.wind(Math.min(0.25, Math.max(0, elapsed)));
     } else if (this.state.playing) {
-      this.t += dt * this.state.rate;
+      this.t += dt * this.pace;
       if (this.t >= this.end) {
-        if (this.state.mode === "watch") {
+        if (this.state.mode === "watch" && this.state.camera !== "cinema") {
           this.t = this.end;
           this.set({ playing: false });
         } else {
-          // Behind the title and the result card the lap just keeps coming round.
+          // Behind the title and the result card, and as a film, the lap just
+          // keeps coming round.
           this.t = -RUN_IN;
           this.cut += 1;
         }
@@ -768,6 +819,22 @@ export class GhostRuntime {
     }
   }
 
+  /** When a car's wings moved, worked out once for each lap. */
+  private wingsOf({ id, player }: Actor) {
+    let known = this.wings.get(player);
+    if (!known) {
+      const foot = id === "YOU" || id === GUEST_ID ? VISITOR : RACER;
+      known = wingMoves(player, this.zones, -RUN_IN - 1, player.seconds + AFTER, foot);
+      this.wings.set(player, known);
+    }
+    return known;
+  }
+
+  /** Straight Mode is allowed somewhere on this circuit. */
+  get hasWingZones(): boolean {
+    return this.zones.length > 0;
+  }
+
   private poseGhost(actor: Actor) {
     const { player, sample, frame } = actor;
     const t = this.clock;
@@ -787,6 +854,8 @@ export class GhostRuntime {
     const bend = this.road.curvatureAt(sample.s + 2);
     this.write(frame, here, fx, fy, fz, bend, speed, accel);
     frame.rolled = sample.s;
+    frame.front = this.zones.length ? wingAt(this.wingsOf(actor), t) : 0;
+    frame.rear = this.payload.wings?.slippery ? 0 : frame.front;
   }
 
   private poseDriven(actor: Actor, dt: number) {
@@ -821,8 +890,13 @@ export class GhostRuntime {
     if (car.onGrass) frame.y += Math.sin(car.progress * 1.9) * 0.025 + Math.sin(car.progress * 3.1) * 0.02;
     frame.rolled = car.progress;
 
-    // Standing still while paused is not somewhere the car has been.
+    // Paused, the wings stay where they are, and standing still is not
+    // somewhere the car has been.
     if (!this.state.playing) return;
+    this.flaps.step(zoneAt(this.zones, sample.s, this.road.length), sample.throttle, sample.braking);
+    const swing = dt / SWING;
+    frame.front = Math.max(0, Math.min(1, frame.front + (this.flaps.open ? swing : -swing)));
+    frame.rear = this.payload.wings?.slippery ? 0 : frame.front;
     this.trailClock += dt;
     while (this.trailClock >= 1 / TRAIL_RATE) {
       this.trailClock -= 1 / TRAIL_RATE;

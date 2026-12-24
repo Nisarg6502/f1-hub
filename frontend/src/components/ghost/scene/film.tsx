@@ -140,7 +140,8 @@ export const Shutter = forwardRef<ShutterEffect, { runtime: GhostRuntime; taps: 
       const fov = "fov" in camera ? (camera.fov as number) : 50;
       uniforms.get("uFocus")!.value = away;
       // The longer the lens, the shallower the focus.
-      uniforms.get("uAperture")!.value = view.close || runtime.mapView > 0 ? 0 : Math.max(0, Math.min(1, (34 - fov) / 22)) * 0.0052;
+      const soft = view.soft ?? (view.close ? 0 : Math.max(0, Math.min(1, (34 - fov) / 22)));
+      uniforms.get("uAperture")!.value = runtime.mapView > 0 ? 0 : soft * 0.0052;
       m.view.copy(m.now);
       m.cuts = runtime.view.cuts;
       m.clock = clock;
@@ -162,46 +163,63 @@ const FILM = /* glsl */ `
   uniform float uGlass;
   uniform float uSoak;
   uniform float uPunch;
+  /** 1 when it is being shown as a film. */
+  uniform float uReel;
   uniform sampler2D uGrainMap;
 
+  float gCube(float x) { return x * x * x; }
   float fHash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
   }
-  /** Slope of the beads on the lens: some sit, some are blown off. */
-  vec3 beads(vec2 uv, float size, float share, float seed) {
-    vec2 p = uv * vec2(aspect, 1.0) * size + seed;
-    vec2 cell = floor(p);
-    vec2 f = fract(p) - 0.5;
-    float roll = fHash(cell);
-    float life = uClock * (0.22 + 0.35 * roll) + roll * 17.0;
-    float turn = floor(life), age = fract(life);
-    float pick = fHash(cell + turn * 1.37 + 0.5);
-    if (pick > share) return vec3(0.0);
-    vec2 off = (vec2(fHash(cell + turn + 2.1), fHash(cell - turn + 5.3)) - 0.5) * 0.55;
-    vec2 d = f - off;
-    // Run downwards a little out of round, as drops on glass are.
-    d *= vec2(1.0, 0.78 + 0.3 * roll);
-    float r = (0.07 + 0.15 * fHash(cell + 9.1 + turn)) * smoothstep(0.0, 0.04, age) * smoothstep(1.0, 0.7, age);
-    float k = length(d) / max(r, 1e-3);
-    float body = smoothstep(1.0, 0.15, k);
-    return vec3(d / max(r, 1e-3) * body, body);
-  }
-  vec3 glass(vec2 uv) {
-    vec3 big = beads(uv, 12.0, 0.10 * uGlass, 0.0);
-    vec3 small = beads(uv, 27.0, 0.22 * uGlass, 31.7);
-    return big.z > small.z ? big : small * vec3(0.6, 0.6, 1.0);
-  }
-
-  void mainUv(inout vec2 uv) {
-    if (uGlass > 0.0) uv = clamp(uv - glass(uv).xy * vec2(1.0 / aspect, 1.0) * 0.045, 0.001, 0.999);
+  /**
+   * Water on the lens: a few drops, too close to be in focus. Each is a small
+   * lens itself, so the world is upside down in it. They land, sit, and are blown
+   * off towards the edge. Gives where to look instead, and how much to believe it.
+   */
+  vec3 onLens(vec2 uv) {
+    vec2 screen = vec2(aspect, 1.0);
+    vec3 best = vec3(uv, 0.0);
+    for (int i = 0; i < 14; i++) {
+      float n = float(i);
+      float life = uClock / (1.5 + 2.6 * fHash(vec2(n, 3.7))) + n * 0.37;
+      float turn = floor(life), age = life - turn;
+      vec2 who = vec2(n * 3.1 + turn * 0.71, turn * 1.93 + n);
+      if (fHash(who + 5.0) > 0.62 * uGlass) continue;
+      vec2 at = vec2(fHash(who), fHash(who + 1.3));
+      vec2 out_ = at - vec2(0.5, 0.45);
+      float blown = max(age - 0.62, 0.0) / 0.38;
+      at += out_ * blown * blown * 0.75;
+      float r = mix(0.005, 0.0165, gCube(fHash(who + 2.9))) * smoothstep(0.0, 0.03, age) * (1.0 - 0.5 * blown);
+      vec2 d = (uv - at) * screen;
+      // Never quite round, and drawn out as it goes.
+      vec2 way = normalize(out_ + 1e-4);
+      float down = dot(d, way);
+      d = d - way * down * (1.0 - 1.0 / (1.0 + 2.2 * blown));
+      d.x *= 0.85 + 0.35 * fHash(who + 4.4);
+      float k = length(d) / max(r, 1e-4);
+      if (k > 1.0) continue;
+      float body = (1.0 - smoothstep(0.55, 1.0, k)) * (1.0 - blown * 0.6);
+      if (body > best.z) best = vec3(at - d / screen * (9.0 + 14.0 * k * k), body);
+    }
+    return best;
   }
 
   void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
     vec3 col = max(inputColor.rgb, 0.0);
+    if (uGlass > 0.0) {
+      vec3 drop = onLens(uv);
+      if (drop.z > 0.0) {
+        vec2 at = clamp(drop.xy, 0.002, 0.998);
+        vec2 soft = vec2(1.0 / aspect, 1.0) * 0.012;
+        vec3 seen = min(textureLod(inputBuffer, at, 0.0).rgb, 4.0) + min(textureLod(inputBuffer, at + soft, 0.0).rgb, 4.0)
+          + min(textureLod(inputBuffer, at - soft, 0.0).rgb, 4.0) + min(textureLod(inputBuffer, at + soft * vec2(-1.0, 1.0), 0.0).rgb, 4.0);
+        col = mix(col, seen * 0.25 * mix(0.55, 0.95, drop.z), drop.z * 0.82);
+      }
+    }
     vec2 centre = (uv - 0.5) * vec2(mix(1.0, aspect, 0.55), 1.0);
-    col *= mix(1.0, 0.62, smoothstep(0.32, 0.98, length(centre)));
+    col *= mix(1.0, mix(0.62, 0.40, uReel), smoothstep(0.32, 0.98, length(centre)));
     col = AgXToneMapping(col);
     vec3 shown = pow(max(col, 1e-5), vec3(1.0 / 2.2));
     // AgX keeps every highlight and hands back a flat picture. Put the snap in.
@@ -211,8 +229,16 @@ const FILM = /* glsl */ `
     shown = max(mix(vec3(grey), shown, mix(1.20, 1.16, uSoak)), 0.0);
     // Cool in the shadows, warm in the lights; colder still in the wet.
     shown += (vec3(-0.010, 0.000, 0.016) * (1.0 - grey) + vec3(0.012, 0.005, -0.010) * grey) * mix(1.0, 1.5, uSoak);
+    if (uReel > 0.0) {
+      // Less colour, deeper blacks, green-blue in the dark and warmth in the lights.
+      float level = clamp(dot(shown, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+      vec3 graded = mix(vec3(level), shown, 0.86);
+      graded = mix(graded, graded * graded * (3.0 - 2.0 * graded), 0.42) * 0.97;
+      graded *= mix(vec3(0.88, 1.01, 1.03), vec3(1.035, 1.0, 0.945), smoothstep(0.05, 0.75, level));
+      shown = mix(shown, max(graded, 0.0), uReel);
+    }
     float speck = texture2D(uGrainMap, gl_FragCoord.xy / 128.0 + vec2(fract(uFlicker * 13.7), fract(uFlicker * 7.9))).r - 0.5;
-    shown += speck * 0.034 * (1.0 - 0.6 * grey);
+    shown += speck * mix(0.034, 0.052, uReel) * (1.0 - 0.6 * grey);
     outputColor = vec4(pow(max(shown, 1e-5), vec3(2.2)), inputColor.a);
   }
 `;
@@ -227,6 +253,7 @@ class FilmEffect extends Effect {
         ["uGlass", new Uniform(0)],
         ["uSoak", new Uniform(0)],
         ["uPunch", new Uniform(0.55)],
+        ["uReel", new Uniform(0)],
         ["uGrainMap", new Uniform(grain)],
       ]),
     });
@@ -246,7 +273,9 @@ export const Film = forwardRef<FilmEffect, { runtime: GhostRuntime; air: AirUnif
       uniforms.get("uClock")!.value = still ? 0 : runtime.clock + 100;
       uniforms.get("uFlicker")!.value = still ? 0 : runtime.now % 997;
       uniforms.get("uSoak")!.value = weather.uWet.value;
+      uniforms.get("uReel")!.value = runtime.state.camera === "cinema" ? 1 : 0;
       uniforms.get("uPunch")!.value = 0.6 + 0.26 * weather.uDay.value;
+      // Drops that come and go are movement too.
       uniforms.get("uGlass")!.value = still || runtime.mapView > 0 ? 0 : weather.uRain.value * runtime.view.glass;
     }, 0);
     return <primitive object={effect} dispose={null} />;

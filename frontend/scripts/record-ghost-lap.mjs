@@ -27,7 +27,7 @@ const BASE = (args.url ?? "http://localhost:3000").replace(/\/$/, "");
 const PORT = Number(args.port ?? 9335);
 const FFMPEG = args.ffmpeg ?? "ffmpeg";
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "public", "showcase");
-const SHOTS = (args.shots ?? "17/director:30:4,20/chase:24:4,6/director:56:4").split(",").map((shot) => {
+const SHOTS = (args.shots ?? "20/cinema:32.3:4.2,17/cinema:20.8:4.2,13/cinema:47.9:3.6,6/cinema:47.2:4").split(",").map((shot) => {
   const [round, camera, at, seconds] = shot.split(/[/:]/);
   return { round, camera, at: Number(at), seconds: Number(seconds) };
 });
@@ -149,7 +149,7 @@ try {
   ffmpeg(...reels.flatMap((reel) => ["-i", reel]), "-filter_complex",
     `${joined},fade=t=in:st=0:d=0.3,fade=t=out:st=${total - 0.4}:d=0.4[out]`, "-map", "[out]", "-an",
     "-c:v", "libx264", "-preset", "slow", "-crf", args.crf ?? "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", clip);
-  ffmpeg("-ss", args.still ?? "1.5", "-i", clip, "-frames:v", "1", "-q:v", "4", join(OUT, "ghost-lap.jpg"));
+  ffmpeg("-ss", args.still ?? "3.6", "-i", clip, "-frames:v", "1", "-q:v", "4", join(OUT, "ghost-lap.jpg"));
   console.log(`wrote ${join(OUT, "ghost-lap.mp4")} and .jpg`);
 } finally {
   socket?.close();

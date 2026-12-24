@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, Clapperboard, CloudRain, Map as MapIcon, Maximize, Pause, Play, RotateCcw, Sun, Video, Volume2, VolumeX,
+  ArrowLeft, Clapperboard, CloudRain, Map as MapIcon, Maximize, Pause, Play, RotateCcw, Sun, Tv, Video, Volume2, VolumeX,
 } from "lucide-react";
 
 import { forShow, otherWeather } from "@/lib/ghost/conditions";
@@ -18,6 +18,7 @@ import { Tower } from "./tower";
 
 export const CAMERAS: { value: CameraId; label: string }[] = [
   { value: "director", label: "TV" },
+  { value: "cinema", label: "Film" },
   { value: "chase", label: "Chase" },
   { value: "onboard", label: "Onboard" },
   { value: "heli", label: "Heli" },
@@ -34,10 +35,20 @@ const RATES = [
   { value: 0.25, label: "¼×" },
 ];
 
+/** The film is not one of the round: it has no camera button to go on from. */
 export function nextCamera(runtime: GhostRuntime) {
-  const list = runtime.driving ? CAMERAS.filter((c) => c.value === "chase" || c.value === "onboard") : CAMERAS;
+  if (runtime.state.camera === "cinema") {
+    runtime.film(false);
+    return;
+  }
+  const list = CAMERAS.filter(({ value }) => (runtime.driving ? value === "chase" || value === "onboard" : value !== "cinema"));
   const at = list.findIndex((camera) => camera.value === runtime.state.camera);
   runtime.set({ camera: list[(at + 1) % list.length].value });
+}
+
+export function toggleFullscreen() {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void document.documentElement.requestFullscreen?.().catch(() => undefined);
 }
 
 /** Rain on a lap that had none, or the other way round. */
@@ -54,12 +65,7 @@ export function WatchHud({
   const raining = otherWeather(runtime.conditions) === "rain";
   const pretend = forShow(state.weather);
   const WeatherIcon = raining ? CloudRain : Sun;
-  const CameraIcon = state.camera === "map" ? MapIcon : state.camera === "director" ? Clapperboard : Video;
-
-  const fullscreen = () => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void document.documentElement.requestFullscreen?.().catch(() => undefined);
-  };
+  const CameraIcon = state.camera === "map" ? MapIcon : state.camera === "director" ? Tv : Video;
 
   return (
     <div ref={root} className="pointer-events-none absolute inset-0 [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_[role=slider]]:pointer-events-auto">
@@ -78,16 +84,16 @@ export function WatchHud({
         <div className="min-w-0 flex-1">
           <h1 className="truncate font-headline text-lg font-bold leading-tight text-warm-100 sm:text-2xl">{payload.raceName}</h1>
           <p className="truncate text-[13px] text-warm-200">
-            {pretend
-              ? `${pretend}, times are real`
-              : `${payload.season} qualifying, every lap at once`}
+            {pretend ?? `${payload.season} qualifying`}
+            <span className="max-sm:hidden">{pretend ? ", times are real" : ", every lap at once"}</span>
           </p>
         </div>
         <RoundButton label={muted ? "Turn sound on" : "Turn sound off"} active={!muted} onClick={onMute}>
           {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </RoundButton>
+        <RoundButton label="See it as a film" className="sm:hidden" onClick={() => runtime.film(true)}><Clapperboard size={18} /></RoundButton>
         <div className="hidden items-center gap-3 sm:flex">
-          <RoundButton label="Full screen" onClick={fullscreen}><Maximize size={18} /></RoundButton>
+          <RoundButton label="Full screen" onClick={toggleFullscreen}><Maximize size={18} /></RoundButton>
           <MainButton onClick={onDrive}>Drive it</MainButton>
         </div>
       </header>
@@ -122,7 +128,7 @@ export function WatchHud({
             <CameraIcon size={17} />
             {CAMERAS.find((camera) => camera.value === state.camera)?.label}
           </button>
-          <Segments label="Camera" value={state.camera} options={CAMERAS} onChange={(camera) => runtime.set({ camera })} className="hidden sm:flex" />
+          <Segments label="Camera" value={state.camera} options={CAMERAS} onChange={(camera) => (camera === "cinema" ? runtime.film(true) : runtime.set({ camera }))} className="hidden sm:flex" />
           <button
             type="button"
             aria-pressed={pretend !== null}

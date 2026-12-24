@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
   Color,
+  DataTexture,
   DynamicDrawUsage,
   Group,
   Matrix4,
@@ -16,21 +17,25 @@ import {
   PlaneGeometry,
   ShaderMaterial,
   Vector3,
+  type Texture,
 } from "three";
 
 import { lookFor } from "@/lib/ghost/conditions";
+import { fetchKit, kitFor } from "@/lib/ghost/kits";
 import { PAINT_AFTER, thinOut, type Standing } from "@/lib/ghost/thin";
 import { emptyPose } from "@/lib/ghost/road";
 import type { Actor, GhostRuntime } from "../runtime";
 import { AIR, MATHS, type AirUniforms } from "./air";
 import { carMaterial } from "./car-material";
-import { buildCarBody, buildWheel, WHEEL_RADIUS, WHEELS } from "./car-model";
-import { liverySheet } from "./livery";
+import { buildCarBody, buildFrontFlaps, buildRearFlap, buildWheel, FLAPS, WHEEL_RADIUS, WHEELS } from "./car-model";
+import { houseSheet, kitSheet } from "./livery";
 import { REFLECTED_MASK } from "./mirror";
-import { beaconAt } from "./weather";
+import { beaconAt } from "./wake";
 
 interface Parts {
   body: BufferGeometry;
+  front: BufferGeometry;
+  rear: BufferGeometry;
   wheel: BufferGeometry;
   shade: BufferGeometry;
 }
@@ -45,6 +50,8 @@ export default function Cars({ runtime, ids, air, fine }: {
   const parts = useMemo<Parts>(
     () => ({
       body: buildCarBody(),
+      front: buildFrontFlaps(),
+      rear: buildRearFlap(),
       wheel: buildWheel(),
       shade: new PlaneGeometry(3.4, 7.2).rotateX(-Math.PI / 2),
     }),
@@ -113,6 +120,51 @@ function contactMaterial(air: AirUniforms): ShaderMaterial {
   });
 }
 
+/** Stands in on a material until its car has its paint. */
+const NOTHING: Texture = new DataTexture(new Uint8Array([20, 21, 23, 255]), 1, 1);
+NOTHING.needsUpdate = true;
+
+/** Who the page is following. */
+function useHero(runtime: GhostRuntime): string {
+  return useSyncExternalStore(runtime.subscribe, () => runtime.state.hero, () => runtime.state.hero);
+}
+
+/**
+ * A car's paint: its team's own, with the driver's numbers on it, or this
+ * site's for anyone who has none.
+ */
+function useSheet({ team, number, code, paint, second, size }: {
+  team: string; number: string; code: string; paint: string; second: boolean; size: number;
+}): Texture {
+  const [kit, setKit] = useState<Texture | null>(null);
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    const picture = fetchKit(team);
+    if (!picture) return;
+    let gone = false;
+    picture
+      .then((image) => {
+        if (!gone) setKit(kitSheet(image, team, number, size));
+      })
+      .catch(() => {
+        if (!gone) setLost(true);
+      });
+    return () => {
+      gone = true;
+    };
+  }, [team, number, size]);
+  // Each sheet stays until the next one has taken its place.
+  useEffect(() => () => kit?.dispose(), [kit]);
+
+  const plain = !kitFor(team) || (lost && !kit);
+  const house = useMemo(
+    () => (plain ? houseSheet({ paint, accent: second ? "#d8ef1c" : "#f2f2ef", ink: inkOn(paint), number, code }, size) : null),
+    [plain, paint, second, number, code, size],
+  );
+  useEffect(() => () => house?.dispose(), [house]);
+  return kit ?? house ?? NOTHING;
+}
+
 const ALONE: Standing = { solid: 1, order: 4.5 };
 
 const sizeOnScreen = (runtime: GhostRuntime) => 1 + runtime.mapView * (runtime.road.diagonal / 150);
@@ -123,6 +175,7 @@ function Car({ runtime, id, parts, air, shade, fine, standings }: {
 }) {
   const root = useRef<Group>(null);
   const bodies = useRef<(Mesh | null)[]>([]);
+  const flaps = useRef<(Group | null)[]>([]);
   const wheels = useRef<(Group | null)[]>([]);
   const actor = runtime.find(id);
   const paint = actor?.paint ?? "#c8c8c8";
@@ -130,26 +183,37 @@ function Car({ runtime, id, parts, air, shade, fine, standings }: {
   const code = actor?.label ?? "";
   const number = actor?.team ? String(actor.player.lap.number) : code;
 
+  const team = actor?.team ?? "";
+  const hero = useHero(runtime) === id;
+  const sheet = useSheet({ team, number, code, paint, second, size: (hero ? 1 : 0.5) * (fine ? 1 : 0.5) });
+
   const car = useMemo(() => {
-    const sheet = liverySheet({ number, code, ink: inkOn(paint) }, fine ? 1 : 0.5);
-    // Team mates share a car. The second has the bright camera on top.
-    const accent = second ? "#d8ef1c" : "#f2f2ef";
-    const made = carMaterial(air, { team: paint, accent, helmet: second ? "#d8ef1c" : paint, sheet });
+    const kit = kitFor(team);
+    // Team mates share a car. The second has the bright camera on top, which is
+    // the rule in real life too.
+    const accent = second ? "#d8ef1c" : kit ? "#0c0d0f" : "#f2f2ef";
+    const made = carMaterial(air, {
+      accent, sheet: NOTHING, satin: kit?.satin ?? 0,
+      helmet: kit?.drivers[number]?.helmet ?? ["#d2d2d0", second ? "#d8ef1c" : paint],
+    });
     // Always see-through as far as the renderer knows, so thinning out does not
     // mean a new shader halfway round the lap.
     made.material.transparent = true;
     // Three would draw its back, then its front, for something truly see-through.
     made.material.forceSinglePass = true;
-    return { ...made, sheet, solid: new MeshBasicMaterial({ colorWrite: false, transparent: true }) };
-  }, [air, paint, second, code, number, fine]);
+    return { ...made, solid: new MeshBasicMaterial({ colorWrite: false, transparent: true }) };
+  }, [air, paint, second, team, number]);
   useEffect(
     () => () => {
       car.material.dispose();
       car.solid.dispose();
-      car.sheet.dispose();
     },
     [car],
   );
+  const painted = useRef(sheet);
+  useEffect(() => {
+    painted.current = sheet;
+  }, [sheet]);
   const live = useRef(car);
   useEffect(() => {
     live.current = car;
@@ -181,6 +245,7 @@ function Car({ runtime, id, parts, air, shade, fine, standings }: {
     const { solid, order } = standings.current?.get(id) ?? ALONE;
     const { uniforms, material } = live.current;
     material.opacity = solid;
+    uniforms.uSheet.value = painted.current;
     group.visible = solid > 0.01;
     uniforms.uBrake.value += ((sample.braking ? 1 : 0) - uniforms.uBrake.value) * 0.35;
     uniforms.uBeacon.value = air.uWet.value * beaconAt(runtime.clock, runtime.onTrack().indexOf(who));
@@ -195,6 +260,11 @@ function Car({ runtime, id, parts, air, shade, fine, standings }: {
       else mesh.castShadow = solid > 0.6;
     };
     bodies.current.forEach((mesh, i) => mesh && stack(mesh, i > 0));
+    flaps.current.forEach((flap, i) => {
+      if (!flap) return;
+      flap.rotation.x = -FLAPS[i].swing * frame[FLAPS[i].wing];
+      flap.children.forEach((child, k) => stack(child, k > 0));
+    });
     wheels.current.forEach((wheel, i) => {
       if (!wheel) return;
       wheel.rotation.y = WHEELS[i].steers ? -frame.steer : 0;
@@ -228,6 +298,20 @@ function Car({ runtime, id, parts, air, shade, fine, standings }: {
             layers-mask={REFLECTED_MASK}
             receiveShadow
           />
+        ))}
+        {FLAPS.map(({ wing, y, z }, i) => (
+          <group
+            key={wing}
+            position={[0, y, z]}
+            ref={(node) => {
+              flaps.current[i] = node;
+            }}
+          >
+            {/* Kept in the car's own measurements, so its paint lines up with the rest. */}
+            {[car.material, car.solid].map((material, k) => (
+              <mesh key={k} geometry={parts[wing]} material={material} position={[0, -y, -z]} layers-mask={REFLECTED_MASK} receiveShadow />
+            ))}
+          </group>
         ))}
         {WHEELS.map((spot, i) => (
           <group

@@ -216,8 +216,8 @@ export function roadMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
         gRough = mix(gRough, mix(0.24, 0.05, pools), uWet);
         gSlope *= 1.0 - 0.86 * gFilm;
         if (uRain > 0.0) {
-          float close = 1.0 - smoothstep(9.0, 26.0, distance(vWorld, cameraPosition));
-          if (close > 0.0) gSlope += (drops(at * 3.1, uTime * 1.9) + drops(at * 4.7 + 5.0, uTime * 2.3)) * 0.42 * close * uRain;
+          float close = 1.0 - smoothstep(0.08, 0.35, max(length(dFdx(at)), length(dFdy(at))) * 4.7);
+          if (close > 0.0) gSlope += (drops(at * 3.1, uTime * 1.9) + drops(at * 4.7 + 5.0, uTime * 2.3)) * 0.20 * close * uRain;
         }
         // Water runs across the road, and shivers.
         vec2 run = texture2D(uGrit, vec2(vLat * 0.21, vDist * 0.045) + vec2(uTime * 0.05, 0.0)).ba - 0.502;
@@ -431,7 +431,7 @@ export function vergeMaterial(uniforms: WorldUniforms, land: Land, street: boole
         gRough = 0.92; gBump = 0.5; gTurf = fine;
         ${street ? /* glsl */ `
         // Grime against the wall.
-        tarmac *= 1.0 - 0.45 * smoothstep(0.8, 0.0, vSpan.x - vOut);
+        tarmac *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.8, vSpan.x - vOut));
         diffuseColor.rgb = tarmac;` : /* glsl */ `
         vec3 grass = turf(at, smoothstep(-0.25, 0.25, sin(vDist * 0.42)) * 2.0 - 1.0);
         vec4 stones = grit(at, 3.1);
@@ -611,7 +611,7 @@ export function cityMaterial(uniforms: WorldUniforms, sky: Texture): MeshStandar
         float drop = gHash(id * 3.1 + vSeed * 17.0);
         float room = mix(0.30, 1.35, smoothstep(rim.z, rim.w, f.y)) * (0.75 + 0.5 * texture2D(uGrit, vFace / 2.1 + vSeed).g);
         room *= mix(1.0, 0.42, step(1.0 - drop * 0.8, (f.y - rim.z) / (rim.w - rim.z)) * step(0.45, drop));
-        room *= 1.0 - 0.8 * smoothstep(0.035, 0.02, abs(f.x - 0.5));
+        room *= 1.0 - 0.8 * (1.0 - smoothstep(0.02, 0.035, abs(f.x - 0.5)));
         level *= mix(0.8, room, detail);
         float shown = mix(share * 0.45, sharp * lit * level, detail);
         vec3 warm = mix(vec3(1.0, 0.64, 0.33), vec3(1.0, 0.86, 0.68), gHash(id + 4.0));
@@ -669,7 +669,7 @@ export function crowdMaterial(uniforms: WorldUniforms, people: Texture): MeshSta
         gFlash = step(1.0 - (0.0004 + 0.006 * excited), gHash(vec2(person * 0.71 + tick * 0.137, row))) * (1.0 - uDay);
         // A phone held up, not a person on fire.
         vec2 hand = vec2(fract(vSeat.x / 0.56 + shift * 40.0) - 0.5, (vSeat.y - 0.62) * 2.2);
-        gFlash *= smoothstep(0.16, 0.05, length(hand));
+        gFlash *= (1.0 - smoothstep(0.05, 0.16, length(hand)));
       }`,
     emissive: "totalEmissiveRadiance += vec3(0.95, 0.97, 1.0) * gFlash * 26.0;",
     // The roof lights shine down on them.

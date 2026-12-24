@@ -15,9 +15,11 @@ export function Instruments({ runtime, className = "" }: { runtime: GhostRuntime
   const throttle = useRef<HTMLDivElement>(null);
   const brake = useRef<HTMLDivElement>(null);
   const lit = useRef(-1);
+  const flat = useRef<HTMLSpanElement>(null);
 
   useEachFrame(runtime, () => {
-    const { sample } = runtime.hero;
+    const { sample, frame } = runtime.hero;
+    if (flat.current) flat.current.style.opacity = frame.front > 0.5 ? "1" : "0.28";
     write(speed.current, String(Math.round(sample.speed)));
     write(gear.current, String(sample.gear));
     if (throttle.current) throttle.current.style.transform = `scaleX(${(sample.throttle / 100).toFixed(3)})`;
@@ -50,6 +52,11 @@ export function Instruments({ runtime, className = "" }: { runtime: GhostRuntime
           <span className="text-[13px] font-medium text-warm-200">km/h</span>
         </div>
         <div className="text-right">
+          {runtime.hasWingZones && (
+            <span ref={flat} className="mb-2 block whitespace-nowrap text-[11px] font-bold text-[#58e08a] transition-opacity duration-150" style={{ opacity: 0.28 }}>
+              {runtime.payload.wings?.slippery ? "Front wing flat" : "Wings flat"}
+            </span>
+          )}
           <span ref={gear} className="block font-headline text-[40px] font-bold leading-[0.85] tabular-nums text-flame-light">1</span>
         </div>
       </div>

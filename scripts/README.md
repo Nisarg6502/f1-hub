@@ -520,6 +520,50 @@ Things worth knowing before changing it:
 - The home page clip is a recording of the real thing:
   `node frontend/scripts/record-ghost-lap.mjs`.
 
+### When the wings open (`build_ghost_wings.py`)
+
+2026 has no DRS, and no feed says when a wing moves. The FIA's circuit map for
+each event (page 2 of the "Circuit Map" PDF on that event's page at fia.com)
+draws the Straight Mode zones on the road. Save each one as `<round>.pdf`, two
+digits, in a folder of its own, then:
+
+```bash
+pip install pymupdf numpy
+python scripts/build_ghost_wings.py --maps <folder> --only 24            # look first
+python scripts/build_ghost_wings.py --maps <folder> --only 24 --write
+cd frontend && npx vitest run src/lib/ghost/wings.test.ts
+```
+
+It should report a fit of a metre or two, and as many zones as the table at the
+bottom of the map. The test then checks them against the drivers: everybody
+should be flat out where a zone starts. If race control declared low grip before
+the laps were set, add the round to `SLIPPERY`. A re-bake of the laps keeps the
+zones as long as the road has not changed length.
+
+### The cars' paint (`build_ghost_liveries.py`)
+
+One flat sheet per team, redrawn from the side views the teams page uses. Save
+`cars/<Team>-left.webp` for each team from the site's image bucket into a folder
+of its own, then:
+
+```bash
+pip install pillow numpy scipy
+python scripts/build_ghost_liveries.py --pictures <folder> --only McLaren
+cd frontend && npx vitest run src/lib/ghost/kits.test.ts
+```
+
+`ghostlivery/teams.py` is the paint shop: a function per team, in pixels of its
+side view. Big areas of colour are drawn as shapes, so they stay sharp up close.
+Badges are lifted off the picture (`logo`), traced where they touch something
+dark (`art`), or set in type where the picture hides them (`write`). The noses,
+wings and helmets were matched by eye to photographs from the 2026 races. A mid-season
+driver only needs a `driver(...)` line; without one the car has no number. A sheet
+holds three drivers. The lettering uses fonts that come with Windows (`ariblk.ttf`,
+`arialbd.ttf`), so run it there or put them where Pillow looks.
+
+Team and sponsor names and logos are their owners' trademarks. Take this folder
+and `liveries.json` entries away and those cars fall back to this site's design.
+
 ## Golden-set curation (CP69)
 
 `curate_goldens.py` mines LangSmith thumbs-down feedback (CP69's `POST

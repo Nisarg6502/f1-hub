@@ -349,7 +349,7 @@ export default function World({
     uniforms.uSpeed.value = hero.sample.speed / 3.6;
     accent.current.set(hero.color);
     uniforms.uAccent.value.lerp(accent.current, 0.08);
-    setPaint(uniforms, runtime.state.paint);
+    setPaint(uniforms, runtime.state.camera === "cinema" ? "none" : runtime.state.paint);
     uniforms.uMap.value += (runtime.mapView - uniforms.uMap.value) * 0.12;
     // From the height the map is seen from there would be nothing but air.
     live.current.air.uHaze.value = live.current.haze * (1 - uniforms.uMap.value) ** 2;
