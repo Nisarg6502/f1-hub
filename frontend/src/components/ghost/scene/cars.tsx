@@ -12,6 +12,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  Object3D,
   PlaneGeometry,
   ShaderMaterial,
   Vector3,
@@ -123,7 +124,7 @@ function Car({ runtime, id, parts, air, shade, fine }: {
     made.material.transparent = true;
     // Three would draw its back, then its front, for something truly see-through.
     made.material.forceSinglePass = true;
-    return { ...made, sheet, solid: new MeshBasicMaterial({ colorWrite: false }) };
+    return { ...made, sheet, solid: new MeshBasicMaterial({ colorWrite: false, transparent: true }) };
   }, [air, paint, second, code, number, fine]);
   useEffect(
     () => () => {
@@ -181,20 +182,24 @@ function Car({ runtime, id, parts, air, shade, fine }: {
     uniforms.uBeacon.value = air.uWet.value * beaconAt(runtime.clock, runtime.onTrack().indexOf(who));
     uniforms.uRun.value = frame.rolled * 0.18 + runtime.clock * 0.4;
     uniforms.uSpin.value = Math.min(1, ((sample.speed / 3.6) * SHUTTER) / WHEEL_RADIUS / 1.1);
-    bodies.current.forEach((mesh, i) => {
-      if (!mesh) return;
-      if (i === 0) mesh.castShadow = solid > 0.6;
-      // Drawn first, unseen, so that a thin car hides its own far side.
-      else mesh.visible = solid < 0.99;
-    });
+    // Solid cars first, then the thin ones over them from far to near. Each thin
+    // one is drawn unseen just before its paint, to hide its own far side: any
+    // earlier and it would cut a hole in whoever is behind it.
+    const thin = solid < 0.99;
+    const order = thin ? 5 + 0.9 / (1 + clear) : 4.5;
+    const stack = (mesh: Object3D, unseen: boolean) => {
+      mesh.renderOrder = unseen ? order : order + 1e-5;
+      if (unseen) mesh.visible = thin;
+      else mesh.castShadow = solid > 0.6;
+    };
+    bodies.current.forEach((mesh, i) => mesh && stack(mesh, i > 0));
     wheels.current.forEach((wheel, i) => {
       if (!wheel) return;
       wheel.rotation.y = WHEELS[i].steers ? -frame.steer : 0;
       const turned = (frame.rolled / WHEEL_RADIUS) % (Math.PI * 2);
       wheel.children.forEach((child, k) => {
         child.rotation.x = turned;
-        if (k === 0) child.castShadow = solid > 0.6;
-        else child.visible = solid < 0.99;
+        stack(child, k > 0);
       });
     });
   }, -1);
@@ -218,7 +223,6 @@ function Car({ runtime, id, parts, air, shade, fine }: {
             }}
             geometry={parts.body}
             material={material}
-            renderOrder={5 - i}
             layers-mask={REFLECTED_MASK}
             receiveShadow
           />
@@ -238,7 +242,6 @@ function Car({ runtime, id, parts, air, shade, fine }: {
                 material={material}
                 scale={[spot.width, 1, 1]}
                 rotation={[0, spot.x > 0 ? 0 : Math.PI, 0]}
-                renderOrder={5 - k}
                 layers-mask={REFLECTED_MASK}
                 receiveShadow
               />
