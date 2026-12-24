@@ -144,6 +144,10 @@ export default async function GhostIndexPage() {
           the grip.
         </p>
         <p className="mt-3">
+          The cars wear their teams&rsquo; 2026 colours, redrawn from pictures of the real ones, so a sponsor may differ from
+          race to race. Team and sponsor names and logos belong to their owners, who have nothing to do with this site.
+        </p>
+        <p className="mt-3">
           The car you drive is a simplified one, tuned at each circuit so that a perfect lap matches pole.{" "}
           <Link href="/data-sources" className="text-flame-light underline decoration-flame-light/40 underline-offset-4 hover:decoration-flame-light">
             Where all our data comes from

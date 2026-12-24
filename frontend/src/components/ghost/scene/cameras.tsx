@@ -306,6 +306,20 @@ export default function CameraRig({
     // Never through the floor, whatever the ground is doing.
     if (choice === "heli" || choice === "chase") r.eye.y = Math.max(r.eye.y, frame.y + 0.9);
 
+    if (process.env.NODE_ENV !== "production") {
+      // For looking a car over while its livery is being painted: set __walk to
+      // where to stand and look, each as metres ahead, up and to its left.
+      const walk = (window as unknown as { __walk?: number[] }).__walk;
+      if (walk) {
+        const [ahead, up, left, toAhead, toUp, toLeft, fov] = walk;
+        const place = (out: Vector3, a: number, u: number, l: number) =>
+          out.set(frame.x + frame.fx * a + frame.fz * l, frame.y + u + frame.fy * a, frame.z + frame.fz * a - frame.fx * l);
+        place(r.eye, ahead, up, left);
+        place(r.target, toAhead, toUp, toLeft);
+        r.up.set(0, 1, 0);
+        r.fov = fov;
+      }
+    }
     cam.position.copy(r.eye);
     cam.up.copy(r.up);
     cam.lookAt(r.target);

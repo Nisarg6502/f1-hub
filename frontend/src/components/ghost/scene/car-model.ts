@@ -1,8 +1,9 @@
 /**
  * A 2026 single-seater, built from numbers.
  *
- * Generic on purpose: the proportions are the rulebook's, the shapes are not a
- * copy of any team's car, and nothing is downloaded. Bodywork is lofted through
+ * One shape for all eleven teams: the proportions are the rulebook's, set
+ * against side views of the real cars so that each team's livery falls where it
+ * should. No model is downloaded. Bodywork is lofted through
  * cross-sections, wings are real aerofoil sections, and the shade under and
  * between the parts is worked out once, here, so it costs nothing to draw.
  *
@@ -294,9 +295,9 @@ const v3 = (x: number, y: number, z: number) => new Vector3(x, y, z);
 
 const TUB = [
   // z, x, half width, bottom, widest, top, over, under
-  [2.63, 0, 0.085, 0.172, 0.198, 0.218, 2.8, 2.6],
-  [2.6, 0, 0.114, 0.158, 0.198, 0.238, 2.9, 2.8],
-  [2.5, 0, 0.136, 0.156, 0.212, 0.276, 3.1, 3],
+  [2.6, 0, 0.085, 0.172, 0.198, 0.218, 2.8, 2.6],
+  [2.57, 0, 0.114, 0.158, 0.198, 0.238, 2.9, 2.8],
+  [2.47, 0, 0.136, 0.156, 0.212, 0.28, 3.1, 3],
   [2.15, 0, 0.158, 0.208, 0.298, 0.396, 3.3, 3.2],
   [1.72, 0, 0.186, 0.25, 0.385, 0.525, 3.3, 3.2],
   [1.3, 0, 0.222, 0.215, 0.41, 0.602, 3.2, 3.2],
@@ -307,8 +308,8 @@ const TUB = [
   [-0.6, 0, 0.3, 0.085, 0.36, 0.56, 3, 3],
   [-1.1, 0, 0.22, 0.1, 0.32, 0.46, 2.8, 3],
   [-1.7, 0, 0.13, 0.17, 0.31, 0.42, 2.8, 3],
-  [-2.1, 0, 0.082, 0.235, 0.33, 0.405, 2.8, 3],
-  [-2.42, 0, 0.055, 0.27, 0.33, 0.385, 3, 3],
+  [-2.05, 0, 0.082, 0.235, 0.33, 0.405, 2.8, 3],
+  [-2.32, 0, 0.055, 0.27, 0.33, 0.385, 3, 3],
 ];
 
 /** Half width of the cockpit opening. */
@@ -379,12 +380,12 @@ function weld(soup: BufferGeometry): BufferGeometry {
 }
 
 const COVER = [
-  [-0.12, 0, 0.098, 0.775, 0.86, 0.955, 2.3, 2.2],
-  [-0.2, 0, 0.128, 0.72, 0.85, 0.968, 2.5, 2.4],
-  [-0.4, 0, 0.17, 0.55, 0.76, 0.962, 2.5, 2.6],
-  [-0.75, 0, 0.2, 0.4, 0.62, 0.9, 2.2, 2.6],
-  [-1.15, 0, 0.17, 0.34, 0.52, 0.775, 2, 2.6],
-  [-1.55, 0, 0.115, 0.32, 0.44, 0.63, 2, 2.6],
+  [-0.07, 0, 0.098, 0.79, 0.875, 0.973, 2.4, 2.2],
+  [-0.15, 0, 0.128, 0.74, 0.865, 0.985, 2.6, 2.4],
+  [-0.4, 0, 0.165, 0.55, 0.77, 0.98, 2.4, 2.6],
+  [-0.75, 0, 0.19, 0.4, 0.63, 0.94, 1.95, 2.6],
+  [-1.15, 0, 0.165, 0.34, 0.52, 0.83, 1.65, 2.6],
+  [-1.55, 0, 0.113, 0.32, 0.44, 0.65, 1.8, 2.6],
   [-1.95, 0, 0.066, 0.33, 0.41, 0.505, 2, 2.6],
   [-2.12, 0, 0.05, 0.36, 0.41, 0.462, 2, 2.4],
 ];
@@ -400,9 +401,19 @@ const POD = [
   [-1.62, 0.19, 0.07, 0.115, 0.185, 0.245, 2.3, 2.3],
 ];
 
+/** The raised sides of the cockpit, which the halo runs back into. */
+const SHOULDER = [
+  [0.29, 0.262, 0.018, 0.63, 0.655, 0.675, 2.6, 2.6],
+  [0.21, 0.255, 0.05, 0.58, 0.68, 0.762, 2.8, 2.6],
+  [0.02, 0.245, 0.068, 0.56, 0.68, 0.79, 3, 2.6],
+  [-0.2, 0.205, 0.085, 0.56, 0.68, 0.792, 2.8, 2.6],
+  [-0.48, 0.14, 0.105, 0.56, 0.67, 0.78, 2.4, 2.6],
+  [-0.75, 0.09, 0.09, 0.56, 0.64, 0.72, 2.2, 2.6],
+];
+
 /** Half width of the floor along the car. */
 const FLOOR = through([
-  [1.02, 0.24], [0.9, 0.45], [0.7, 0.66], [0.4, 0.755], [-0.2, 0.772], [-0.85, 0.765],
+  [1.02, 0.34], [0.95, 0.56], [0.8, 0.69], [0.4, 0.755], [-0.2, 0.772], [-0.85, 0.765],
   [-1.12, 0.67], [-1.28, 0.555], [-1.5, 0.52], [-2.05, 0.51],
 ]);
 
@@ -446,18 +457,18 @@ const halfWing = (side: 1 | -1, z: number, y: number, chord: number, tilt: numbe
  * rules have it (C3.11.6); the front ones drop at the back.
  */
 export const FLAPS: { wing: "front" | "rear"; y: number; z: number; swing: number }[] = [
-  { wing: "front", y: 0.158, z: 2.44, swing: 0.37 },
-  { wing: "rear", y: 0.965, z: -2.445, swing: 0.62 },
+  { wing: "front", y: 0.158, z: 2.36, swing: 0.37 },
+  { wing: "rear", y: 0.965, z: -2.32, swing: 0.62 },
 ];
 
 export const buildFrontFlaps = (): BufferGeometry => finish(([1, -1] as const).flatMap((side) => [
-  { geometry: halfWing(side, 2.505, 0.145, 0.175, 0.34, 0.115), part: PART.accent },
-  { geometry: halfWing(side, 2.36, 0.205, 0.15, 0.56, 0.115), part: PART.paint },
+  { geometry: halfWing(side, 2.425, 0.145, 0.175, 0.34, 0.115), part: PART.accent },
+  { geometry: halfWing(side, 2.28, 0.205, 0.15, 0.56, 0.115), part: PART.paint },
 ]));
 
 export const buildRearFlap = (): BufferGeometry => finish([
-  { geometry: wing(rearPlane(-2.335, 0.878, 0.12, 0.5), 0.09, 0.08, 20), part: PART.accent },
-  { geometry: wing(rearPlane(-2.42, 0.93, 0.105, 0.86), 0.08, 0.06, 20), part: PART.paint },
+  { geometry: wing(rearPlane(-2.21, 0.878, 0.12, 0.5), 0.09, 0.08, 20), part: PART.accent },
+  { geometry: wing(rearPlane(-2.295, 0.93, 0.105, 0.86), 0.08, 0.06, 20), part: PART.paint },
 ]);
 
 export function buildCarBody(): BufferGeometry {
@@ -485,10 +496,13 @@ export function buildCarBody(): BufferGeometry {
   add(PART.carbon, box1.edge);
   add(PART.dark, box1.throat);
   add(PART.carbon, cap(cover.rows[cover.rows.length - 1], true));
-  add(PART.dark, box(0.011, 0.17, 0.1, 0, 0.865, -0.13));
-  add(PART.paint, plate([[-0.82, 0.86], [-1.98, 0.86], [-2.06, 0.8], [-2.02, 0.47], [-0.95, 0.72]], 0, 0.011, 0.07));
-  add(PART.metal, tube([v3(0, 0.44, -1.98), v3(0, 0.455, -2.2)], 0.048, 4, 18));
-  add(PART.dark, new CylinderGeometry(0.043, 0.043, 0.01, 18).rotateX(Math.PI / 2).translate(0, 0.455, -2.17));
+  add(PART.dark, box(0.011, 0.17, 0.1, 0, 0.88, -0.1));
+  add(PART.paint, plate([[-0.62, 0.955], [-1, 0.915], [-1.3, 0.875], [-1.44, 0.86], [-1.56, 0.62], [-1.6, 0.5], [-0.95, 0.72]], 0, 0.011, 0.03));
+  for (const side of [1, -1]) {
+    add(PART.paint, body(SHOULDER.map((row) => row.map((value, k) => (k === 1 ? value * side : value))), 0.03, 30).geometry);
+  }
+  add(PART.metal, tube([v3(0, 0.44, -1.93), v3(0, 0.455, -2.14)], 0.048, 4, 18));
+  add(PART.dark, new CylinderGeometry(0.043, 0.043, 0.01, 18).rotateX(Math.PI / 2).translate(0, 0.455, -2.11));
 
   // Sidepods.
   for (const side of [1, -1] as const) {
@@ -508,12 +522,14 @@ export function buildCarBody(): BufferGeometry {
       [0.57, side * 0.575, 0.088, 0.69, 0.728, 0.768, 3.4, 3.4], [0.545, side * 0.575, 0.086, 0.692, 0.728, 0.766, 3.4, 3.4],
     ], 0.012, 24);
     const back = housing.rows[housing.rows.length - 1];
-    add(PART.paint, housing.geometry);
+    add(PART.accent, housing.geometry);
     add(PART.mirror, cap(back, true));
     add(PART.carbon, strut(v3(side * 0.29, 0.63, 0.64), v3(side * 0.52, 0.71, 0.6), 0.04, 0.2),
       strut(v3(side * 0.6, 0.6, 0.38), v3(side * 0.6, 0.69, 0.58), 0.03, 0.25));
-    // Turning vanes ahead of the floor.
-    for (let k = 0; k < 4; k += 1) {
+    // The board beside the floor, and the vanes inside it.
+    const board = plate([[1.07, 0.44], [0.753, 0.442], [0.447, 0.287], [0.447, 0.17], [0.55, 0.12], [0.64, 0.095], [1.03, 0.095], [1.065, 0.135]], 0, 0.01, 0.015);
+    add(PART.paint, board.applyMatrix4(new Matrix4().makeRotationY(side * -0.12).setPosition(side * 0.81, 0, 0)));
+    for (let k = 0; k < 2; k += 1) {
       const lead = plate([[0.95 - k * 0.05, 0.075], [0.92 - k * 0.05, 0.3 - k * 0.03], [0.78 - k * 0.05, 0.33 - k * 0.03], [0.6, 0.09]], 0, 0.008, 0.03);
       lead.applyMatrix4(new Matrix4().makeRotationY(side * -0.16).setPosition(side * (0.42 + k * 0.075) + side * 0.1, 0, 0.02));
       add(PART.carbon, lead);
@@ -537,43 +553,43 @@ export function buildCarBody(): BufferGeometry {
         chord: chord * (1 - 0.14 * out ** 3), tilt: tilt * (1 - 0.5 * hub) * (1 - 0.22 * out ** 4),
       };
     });
-  add(PART.paint, wing(front(2.74, 0.098, 0.27, 0.1, 0.16), 0.09, 0.07, 44));
+  add(PART.paint, wing(front(2.66, 0.098, 0.27, 0.1, 0.16), 0.09, 0.07, 44));
   add(PART.carbon, ...both((side) => {
-    const pylon = plate([[2.62, 0.105], [2.56, 0.205], [2.4, 0.22], [2.44, 0.105]], side * 0.072, 0.012, 0.02);
+    const pylon = plate([[2.54, 0.105], [2.48, 0.205], [2.32, 0.22], [2.36, 0.105]], side * 0.072, 0.012, 0.02);
     return pylon;
   }));
   add(PART.paint, ...both((side) => {
-    const end = plate([[2.66, 0.052], [2.61, 0.17], [2.42, 0.305], [2.14, 0.315], [2.1, 0.2], [2.14, 0.052]], 0, 0.012, 0.06);
+    const end = plate([[2.61, 0.055], [2.6, 0.165], [2.53, 0.265], [2.4, 0.33], [2.27, 0.366], [2.08, 0.368], [2.02, 0.055]], 0, 0.012, 0.03);
     return end.applyMatrix4(new Matrix4().makeRotationY(side * -0.1).setPosition(side * 1.115, 0, 0));
   }));
-  add(PART.carbon, ...both((side) => box(0.07, 0.008, 0.46, side * 0.915, 0.052, 2.38, 0, side * -0.06)));
+  add(PART.carbon, ...both((side) => box(0.07, 0.008, 0.46, side * 0.915, 0.052, 2.32, 0, side * -0.06)));
   add(PART.carbon, ...both((side) => wing([
-    { x: side > 0 ? 0.885 : -0.975, z: 2.42, y: 0.17, chord: 0.2, tilt: 0.35 },
-    { x: side > 0 ? 0.975 : -0.885, z: 2.42, y: 0.17, chord: 0.2, tilt: 0.35 },
+    { x: side > 0 ? 0.885 : -0.965, z: 2.49, y: 0.27, chord: 0.15, tilt: 0.3 },
+    { x: side > 0 ? 0.965 : -0.885, z: 2.49, y: 0.27, chord: 0.15, tilt: 0.3 },
   ], 0.06, 0.05, 3)));
 
   // Rear wing: the fixed part of it, swan-neck pylons, and the lights in its endplates.
-  add(PART.paint, wing(rearPlane(-2.12, 0.842, 0.25, 0.14), 0.1, 0.11, 20));
+  add(PART.paint, wing(rearPlane(-1.995, 0.842, 0.25, 0.14), 0.1, 0.11, 20));
   add(PART.paint, ...both((side) => plate(
-    [[-2.03, 0.9], [-2.12, 0.965], [-2.53, 0.965], [-2.55, 0.72], [-2.43, 0.44], [-2.2, 0.4], [-2.12, 0.66]],
-    side * 0.507, 0.012, 0.06,
+    [[-1.8, 0.93], [-1.86, 0.965], [-2.4, 0.975], [-2.405, 0.87], [-2.37, 0.73], [-2.25, 0.45], [-2.25, 0.345], [-2.06, 0.345], [-2, 0.52], [-1.8, 0.72]],
+    side * 0.507, 0.012, 0.03,
   )));
   add(PART.carbon, ...both((side) => tube(
-    [v3(side * 0.085, 0.42, -2.05), v3(side * 0.088, 0.68, -2.0), v3(side * 0.09, 0.9, -2.08), v3(side * 0.09, 0.9, -2.17), v3(side * 0.09, 0.855, -2.2)],
+    [v3(side * 0.085, 0.42, -1.93), v3(side * 0.088, 0.68, -1.88), v3(side * 0.09, 0.9, -1.96), v3(side * 0.09, 0.9, -2.05), v3(side * 0.09, 0.855, -2.08)],
     0.014, 22, 8,
   )));
-  add(PART.carbon, box(0.034, 0.04, 0.2, 0, 0.93, -2.33, 0.3));
-  add(PART.light, ...both((side) => box(0.014, 0.24, 0.016, side * 0.507, 0.8, -2.55)));
-  add(PART.light, box(0.088, 0.1, 0.012, 0, 0.332, -2.43));
-  add(PART.carbon, box(0.11, 0.125, 0.03, 0, 0.332, -2.412));
+  add(PART.carbon, box(0.034, 0.04, 0.2, 0, 0.93, -2.205, 0.3));
+  add(PART.light, ...both((side) => box(0.014, 0.24, 0.016, side * 0.507, 0.815, -2.392)));
+  add(PART.light, box(0.088, 0.1, 0.012, 0, 0.332, -2.33));
+  add(PART.carbon, box(0.11, 0.125, 0.03, 0, 0.332, -2.312));
 
   // Halo, its pillar, and the fairing over the top.
   add(PART.accent, tube([
-    v3(0.335, 0.645, -0.13), v3(0.342, 0.745, -0.06), v3(0.318, 0.835, 0.08), v3(0.255, 0.872, 0.3),
-    v3(0.14, 0.872, 0.52), v3(0, 0.864, 0.6), v3(-0.14, 0.872, 0.52), v3(-0.255, 0.872, 0.3),
-    v3(-0.318, 0.835, 0.08), v3(-0.342, 0.745, -0.06), v3(-0.335, 0.645, -0.13),
+    v3(0.262, 0.72, -0.08), v3(0.285, 0.765, 0.06), v3(0.292, 0.808, 0.2), v3(0.245, 0.85, 0.4),
+    v3(0.135, 0.866, 0.57), v3(0, 0.86, 0.64), v3(-0.135, 0.866, 0.57), v3(-0.245, 0.85, 0.4),
+    v3(-0.292, 0.808, 0.2), v3(-0.285, 0.765, 0.06), v3(-0.262, 0.72, -0.08),
   ], 0.029, 84, 12));
-  add(PART.accent, strut(v3(0, 0.868, 0.59), v3(0, 0.63, 0.8), 0.064, 0.42));
+  add(PART.accent, strut(v3(0, 0.862, 0.63), v3(0, 0.63, 0.85), 0.064, 0.42));
 
   // Driver: helmet, visor, shoulders, wheel and gloves.
   const helmet = new SphereGeometry(0.132, 34, 26);

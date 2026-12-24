@@ -7,6 +7,7 @@ import { usePrefersReducedMotion, useWebglSupported } from "@/components/track3d
 import { track } from "@/lib/analytics";
 import { timeOfDay, weatherWords } from "@/lib/ghost/conditions";
 import { loadBest, saveBest } from "@/lib/ghost/bests";
+import { fetchKit } from "@/lib/ghost/kits";
 import { LapPlayer } from "@/lib/ghost/lap";
 import { decodeGhost, DEFAULT_INITIALS, encodeGhost, type GhostContext } from "@/lib/ghost/share";
 import { ghostUrl, type GhostManifestEntry, type GhostPayload } from "@/lib/ghost/types";
@@ -64,6 +65,8 @@ export default function GhostTheatre({ season, entry }: { season: number; entry:
         const response = await fetch(ghostUrl(season, round), { signal: stop.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const payload = (await response.json()) as GhostPayload;
+        // The cars should have their paint on by the time they are seen.
+        for (const lap of payload.laps) void fetchKit(lap.team)?.catch(() => undefined);
         const scenery = await loadGhostScenery(payload);
         if (stop.signal.aborted) return;
         const runtime = new GhostRuntime(payload);
