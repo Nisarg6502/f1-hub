@@ -26,7 +26,8 @@ export interface CarUniforms {
   /** How far the wheels turn while the shutter is open, 0 to 1. */
   uSpin: IUniform<number>;
   /** km/h. */
-  uPace: IUniform<number>;
+  /** How far the water on the paint has been blown back. */
+  uRun: IUniform<number>;
 }
 
 const is = (part: number) => `(abs(vPart - ${part}.0) < 0.5)`;
@@ -44,7 +45,7 @@ export function carMaterial(
     uBrake: { value: 0 },
     uBeacon: { value: 0 },
     uSpin: { value: 0 },
-    uPace: { value: 0 },
+    uRun: { value: 0 },
   };
   const material = new MeshPhysicalMaterial({
     color: "#ffffff", roughness: 0.5, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.045, side: DoubleSide,
@@ -73,7 +74,7 @@ export function carMaterial(
       uniform float uBrake;
       uniform float uBeacon;
       uniform float uSpin;
-      uniform float uPace;
+      uniform float uRun;
       ${LIVERY_LOOKUP}
       float gRough;
       float gMetal;
@@ -226,7 +227,7 @@ export function carMaterial(
         vec2 w = vec2(vBody.z * 34.0, (abs(vFacing.y) > 0.6 ? vBody.x : vBody.y) * 90.0);
         float near = 1.0 - smoothstep(0.25, 0.9, max(fwidth(w.x), fwidth(w.y)));
         if (near > 0.0) {
-          w.x += uTime * (0.4 + uPace * 0.05);
+          w.x += uRun;
           float a = gNoise(w), b = gNoise(w + vec2(0.35, 0.0)), c = gNoise(w + vec2(0.0, 0.35));
           normal = normalize(normal + vec3(a - b, a - c, 0.0) * 0.34 * near * uWet);
         }

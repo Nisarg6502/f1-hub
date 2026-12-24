@@ -6,7 +6,7 @@ import {
   ArrowLeft, Clapperboard, CloudRain, Map as MapIcon, Maximize, Pause, Play, RotateCcw, Sun, Video, Volume2, VolumeX,
 } from "lucide-react";
 
-import { otherWeather } from "@/lib/ghost/conditions";
+import { forShow, otherWeather } from "@/lib/ghost/conditions";
 import type { CameraId, GhostRuntime } from "../runtime";
 import type { RoadPaint } from "../scene/materials";
 import { CornerName, Instruments } from "./instruments";
@@ -52,7 +52,7 @@ export function WatchHud({
   const { payload } = runtime;
   const root = useRef<HTMLDivElement>(null);
   const raining = otherWeather(runtime.conditions) === "rain";
-  const pretend = state.weather !== "real";
+  const pretend = forShow(state.weather);
   const WeatherIcon = raining ? CloudRain : Sun;
   const CameraIcon = state.camera === "map" ? MapIcon : state.camera === "director" ? Clapperboard : Video;
 
@@ -79,7 +79,7 @@ export function WatchHud({
           <h1 className="truncate font-headline text-lg font-bold leading-tight text-warm-100 sm:text-2xl">{payload.raceName}</h1>
           <p className="truncate text-[13px] text-warm-200">
             {pretend
-              ? `${raining ? "Rain" : "Dry road"} for show, times are real`
+              ? `${pretend}, times are real`
               : `${payload.season} qualifying, every lap at once`}
           </p>
         </div>
@@ -125,7 +125,7 @@ export function WatchHud({
           <Segments label="Camera" value={state.camera} options={CAMERAS} onChange={(camera) => runtime.set({ camera })} className="hidden sm:flex" />
           <button
             type="button"
-            aria-pressed={pretend}
+            aria-pressed={pretend !== null}
             aria-label={raining ? "Make it rain" : "Make it dry"}
             title={raining ? "Make it rain (R)" : "Make it dry (R)"}
             onClick={() => changeWeather(runtime)}

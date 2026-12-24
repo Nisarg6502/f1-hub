@@ -109,7 +109,7 @@ export const Shutter = forwardRef<ShutterEffect, { runtime: GhostRuntime; taps: 
     useFrame(() => {
       const { uniforms } = live.current;
       const m = memory.current;
-      const clock = runtime.driving ? runtime.now : runtime.t;
+      const { clock } = runtime;
       const dt = Math.abs(clock - m.clock);
       m.now.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       uniforms.get("uToWorld")!.value.copy(m.now).invert();
@@ -118,8 +118,9 @@ export const Shutter = forwardRef<ShutterEffect, { runtime: GhostRuntime; taps: 
       const open = still || !fresh || runtime.mapView > 0 ? 0 : Math.min(1.6, OPEN / dt) / (runtime.rushing ? 3 : 1);
       uniforms.get("uOpen")!.value = open;
       uniforms.get("uBefore")!.value.copy(fresh ? m.view : m.now);
-      const cars = runtime.onTrack().slice(0, CARS);
-      cars.forEach((actor, i) => {
+      const cars = runtime.nearest(CARS);
+      const seen = new Map<string, Matrix4>();
+      cars.forEach(({ actor }, i) => {
         const f = actor.frame;
         m.z.set(f.fx, f.fy, f.fz);
         m.y.set(f.ux, f.uy, f.uz);
@@ -130,8 +131,9 @@ export const Shutter = forwardRef<ShutterEffect, { runtime: GhostRuntime; taps: 
         const before = m.cars.get(actor.id) ?? place;
         (uniforms.get("uCarBefore")!.value as Matrix4[])[i]
           .copy(fresh ? m.view : m.now).multiply(fresh ? before : place).multiply(inside);
-        m.cars.set(actor.id, place);
+        seen.set(actor.id, place);
       });
+      m.cars = seen;
       uniforms.get("uCars")!.value = cars.length;
       const { view, hero } = runtime;
       const away = Math.hypot(view.x - hero.frame.x, view.y - hero.frame.y, view.z - hero.frame.z);
@@ -155,6 +157,8 @@ export const Shutter = forwardRef<ShutterEffect, { runtime: GhostRuntime; taps: 
 const FILM = /* glsl */ `
   #include <tonemapping_pars_fragment>
   uniform float uClock;
+  /** Never stops, for the grain. The other one is the lap's. */
+  uniform float uFlicker;
   uniform float uGlass;
   uniform float uSoak;
   uniform float uPunch;
@@ -207,7 +211,7 @@ const FILM = /* glsl */ `
     shown = max(mix(vec3(grey), shown, mix(1.20, 1.16, uSoak)), 0.0);
     // Cool in the shadows, warm in the lights; colder still in the wet.
     shown += (vec3(-0.010, 0.000, 0.016) * (1.0 - grey) + vec3(0.012, 0.005, -0.010) * grey) * mix(1.0, 1.5, uSoak);
-    float speck = texture2D(uGrainMap, gl_FragCoord.xy / 128.0 + vec2(fract(uClock * 13.7), fract(uClock * 7.9))).r - 0.5;
+    float speck = texture2D(uGrainMap, gl_FragCoord.xy / 128.0 + vec2(fract(uFlicker * 13.7), fract(uFlicker * 7.9))).r - 0.5;
     shown += speck * 0.034 * (1.0 - 0.6 * grey);
     outputColor = vec4(pow(max(shown, 1e-5), vec3(2.2)), inputColor.a);
   }
@@ -219,6 +223,7 @@ class FilmEffect extends Effect {
       blendFunction: BlendFunction.NORMAL,
       uniforms: new Map<string, Uniform>([
         ["uClock", new Uniform(0)],
+        ["uFlicker", new Uniform(0)],
         ["uGlass", new Uniform(0)],
         ["uSoak", new Uniform(0)],
         ["uPunch", new Uniform(0.55)],
@@ -238,7 +243,8 @@ export const Film = forwardRef<FilmEffect, { runtime: GhostRuntime; air: AirUnif
     useFrame(() => {
       const { uniforms } = live.current.effect;
       const weather = live.current.air;
-      uniforms.get("uClock")!.value = still ? 0 : runtime.now % 997;
+      uniforms.get("uClock")!.value = still ? 0 : runtime.clock + 100;
+      uniforms.get("uFlicker")!.value = still ? 0 : runtime.now % 997;
       uniforms.get("uSoak")!.value = weather.uWet.value;
       uniforms.get("uPunch")!.value = 0.6 + 0.26 * weather.uDay.value;
       uniforms.get("uGlass")!.value = still || runtime.mapView > 0 ? 0 : weather.uRain.value * runtime.view.glass;

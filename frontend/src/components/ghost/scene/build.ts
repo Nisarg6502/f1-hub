@@ -622,8 +622,15 @@ export const STAND_HEIGHT = 17;
 /** Which side of the start straight the pits are on: the inside of the lap. */
 export function pitSide(road: Road): -1 | 1 {
   let turned = 0;
-  for (let i = 0; i < road.count; i += 1) turned += road.curvature[i];
-  return turned > 0 ? 1 : -1;
+  for (let i = 0; i < road.count; i += 1) turned += road.curvature[i] * road.spacing;
+  if (Math.abs(turned) > Math.PI) return turned > 0 ? 1 : -1;
+  // A figure of eight turns as far one way as the other and has no inside. Take
+  // the side the rest of the lap lies on.
+  let side = 0;
+  for (let i = 0; i < road.count; i += 1) {
+    side += (road.center[i * 3] - road.center[0]) * road.right[0] + (road.center[i * 3 + 2] - road.center[2]) * road.right[2];
+  }
+  return side > 0 ? 1 : -1;
 }
 
 /** Grandstands: along the start straight, and looking into the big stops. */
@@ -656,6 +663,15 @@ export function placeStands(
     const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
     if (field.otherRoad(x, z, i) < 30) continue;
     if (field.near(x, z).distance < half + gap + 2.5) continue;
+    // The stand is as long as a lorry park: its far corners must clear the road too.
+    const overRoad = [-1, 0, 1].some((end) => [0, 9, STAND_DEPTH + 3].some((deep) => {
+      const along = (end * (STAND_LENGTH + 3)) / 2, out = spot.side * deep;
+      const px = x + road.tangent[i * 3] * along + road.right[i * 3] * out;
+      const pz = z + road.tangent[i * 3 + 2] * along + road.right[i * 3 + 2] * out;
+      const { distance, index } = field.near(px, pz);
+      return index >= 0 && distance < Math.max(road.halfLeft[index], road.halfRight[index]) + 2.5;
+    }));
+    if (overRoad) continue;
     const spotAt = new Vector3(x, 0, z);
     if (taken.some((other) => other.distanceTo(spotAt) < STAND_LENGTH)) continue;
     taken.push(spotAt);

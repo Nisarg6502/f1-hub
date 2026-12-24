@@ -43,6 +43,7 @@ def sun_position(when: datetime, lat: float, lon: float) -> tuple[float, float]:
 
 
 def _at(rows: list[dict], when: datetime) -> dict | None:
+    rows = [r for r in rows if r.get("date")]
     return min(rows, key=lambda r: abs(datetime.fromisoformat(r["date"]) - when), default=None)
 
 
@@ -53,8 +54,22 @@ def is_wet(rows: list[dict], when: datetime, compound: str | None) -> bool:
     if compound in SLICKS:
         return False
     return any(
-        r["rainfall"] and timedelta(0) <= when - datetime.fromisoformat(r["date"]) <= WET_FOR for r in rows
+        r.get("rainfall")
+        and r.get("date")
+        and timedelta(0) <= when - datetime.fromisoformat(r["date"]) <= WET_FOR
+        for r in rows
     )
+
+
+def _covers(stint: dict, lap: int) -> bool:
+    """Whether a stint includes a lap. OpenF1 leaves an end out now and then."""
+    first, last = stint.get("lap_start"), stint.get("lap_end")
+    return (first is None or first <= lap) and (last is None or lap <= last)
+
+
+def _reading(row: dict | None, key: str, digits: int | None = None) -> float | int | None:
+    value = (row or {}).get(key)
+    return None if value is None else round(value, digits)
 
 
 def for_session(session_key: int, pole: dict, lat: float, lon: float) -> dict:
@@ -66,8 +81,7 @@ def for_session(session_key: int, pole: dict, lat: float, lon: float) -> dict:
         (
             s.get("compound")
             for s in stints
-            if s["driver_number"] == pole["driver_number"]
-            and s["lap_start"] <= pole["lap_number"] <= s["lap_end"]
+            if s.get("driver_number") == pole["driver_number"] and _covers(s, pole["lap_number"])
         ),
         None,
     )
@@ -78,10 +92,10 @@ def for_session(session_key: int, pole: dict, lat: float, lon: float) -> dict:
         "sun": {"azimuth": round(azimuth, 1), "elevation": round(elevation, 1)},
         "compound": compound,
         "wet": is_wet(weather, when, compound),
-        "rain": bool(now and now["rainfall"]),
-        "air_c": now and round(now["air_temperature"], 1),
-        "track_c": now and round(now["track_temperature"], 1),
-        "humidity": now and round(now["humidity"]),
-        "wind_ms": now and round(now["wind_speed"], 1),
-        "wind_from": now and round(now["wind_direction"]),
+        "rain": bool(now and now.get("rainfall")),
+        "air_c": _reading(now, "air_temperature", 1),
+        "track_c": _reading(now, "track_temperature", 1),
+        "humidity": _reading(now, "humidity"),
+        "wind_ms": _reading(now, "wind_speed", 1),
+        "wind_from": _reading(now, "wind_direction"),
     }

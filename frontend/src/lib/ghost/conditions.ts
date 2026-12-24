@@ -92,12 +92,27 @@ export const FINE: GhostConditions = {
 export const isWet = (conditions: GhostConditions, choice: WeatherChoice): boolean =>
   choice === "real" ? conditions.wet : choice === "rain";
 
+/** Whether it is raining under a choice of weather. A shower the cars stayed on slicks for does not count. */
+export const isRaining = (conditions: GhostConditions, choice: WeatherChoice): boolean =>
+  choice === "real" ? conditions.wet && conditions.rain : choice === "rain";
+
+/** Said wherever the weather on screen is not the weather there was. */
+export const forShow = (choice: WeatherChoice): string | null =>
+  choice === "real" ? null : choice === "rain" ? "Rain for show" : "Dry road for show";
+
+/** The weather on screen, for somebody who cannot see it. */
+export function weatherWords(conditions: GhostConditions, choice: WeatherChoice): string {
+  if (choice === "dry") return " on a dry road, for show";
+  if (isRaining(conditions, choice)) return choice === "real" ? " in the rain" : " in rain added for show";
+  return isWet(conditions, choice) ? " on a wet road" : "";
+}
+
 /** What there is to compare the real thing with: rain on a dry lap, a dry road on a wet one. */
 export const otherWeather = (conditions: GhostConditions): WeatherChoice => (conditions.wet ? "dry" : "rain");
 
 export function lookFor(conditions: GhostConditions, choice: WeatherChoice, cloudiness = 0.35): Look {
   const wet = isWet(conditions, choice);
-  const rain = choice === "real" ? conditions.rain : choice === "rain";
+  const rain = isRaining(conditions, choice);
   const { azimuth, elevation } = conditions.sun;
   const day = smooth(-7, 5, elevation);
   const cloud = rain ? 1 : wet ? 0.85 : cloudiness;

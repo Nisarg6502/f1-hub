@@ -259,7 +259,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, scenery: TrackScen
 
   return {
     air, uniforms, sky, ground, shots, surface, kerbs, verges, walls, fences, slab, city, materials, meshes, textures,
-    heads, floodlit, haze: 0,
+    heads, floodlit, high, haze: 0,
     dispose() {
       [surface, ...kerbs, ...verges, ...walls, ...fences, ...slab, ground.geometry].forEach((geometry) => geometry.dispose());
       city?.walls.dispose();
@@ -298,7 +298,7 @@ function setWeather(gl: WebGLRenderer, scene: Scene, world: WorldData, runtime: 
   // After dark the main light stands for all the lamps at once, which no
   // building could hide you from.
   world.meshes.forEach((mesh) => {
-    if (mesh.customDepthMaterial) mesh.castShadow = look.day > 0.5;
+    if (mesh.customDepthMaterial) mesh.castShadow = world.high && look.day > 0.5;
   });
 }
 
@@ -320,6 +320,12 @@ export default function World({
 
   useEffect(() => {
     setWeather(gl, scene, world, runtime, weather, sun.current);
+    // Phones take the graphics card away from pages in the background. The sky and
+    // its reflections were painted there, so they have to be painted again.
+    const again = () => setWeather(gl, scene, world, runtime, weather, sun.current);
+    const canvas = gl.domElement;
+    canvas.addEventListener("webglcontextrestored", again);
+    return () => canvas.removeEventListener("webglcontextrestored", again);
   }, [gl, scene, world, runtime, weather]);
   useEffect(() => {
     onReady(world);
@@ -338,7 +344,7 @@ export default function World({
   useFrame(() => {
     const { uniforms } = live.current;
     const hero = runtime.hero;
-    uniforms.uTime.value = runtime.now;
+    uniforms.uTime.value = runtime.clock + 100;
     uniforms.uHero.value = ((hero.sample.s % runtime.road.length) + runtime.road.length) % runtime.road.length;
     uniforms.uSpeed.value = hero.sample.speed / 3.6;
     accent.current.set(hero.color);

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, RotateCcw } from "lucide-react";
 
+import { forShow } from "@/lib/ghost/conditions";
 import { formatGap, formatLap } from "@/lib/ghost/lap";
 import { TOUCH_REACH, type DriveControls } from "../controls";
 import type { GhostAudio } from "../audio";
@@ -114,6 +115,7 @@ export function DriveHud({
   onPause: () => void;
 }) {
   const state = useGhost(runtime);
+  const pretend = forShow(state.weather);
   const clock = useRef<HTMLSpanElement>(null);
   const delta = useRef<HTMLSpanElement>(null);
   const behind = useRef<HTMLDivElement>(null);
@@ -175,6 +177,7 @@ export function DriveHud({
             <span ref={speed} className="tabular-nums">0</span> km/h
           </span>
         )}
+        {pretend && <span className="text-[13px] text-warm-200">{pretend}, same grip</span>}
         {split && (
           <div
             key={`${split.sector}-${split.seconds}`}

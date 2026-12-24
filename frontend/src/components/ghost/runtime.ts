@@ -367,6 +367,25 @@ export class GhostRuntime {
     return this.state.mode === "countdown" || this.state.mode === "drive";
   }
 
+  /**
+   * The lap clock as it is being shown. The physics moves `t` in whole steps, and
+   * the picture is part of a step behind it; anything that moves on screen should
+   * go by this, or it would stutter against the display.
+   */
+  get clock(): number {
+    return this.state.mode === "drive" ? this.t + this.leftover - STEP : this.t;
+  }
+
+  /** The cars nearest the camera, each with its place in `onTrack`. */
+  nearest(count: number): { actor: Actor; index: number }[] {
+    const { view } = this;
+    const cars = this.onTrack().map((actor, index) => ({ actor, index }));
+    if (cars.length <= count) return cars;
+    const away = ({ actor: { frame } }: { actor: Actor }) =>
+      (frame.x - view.x) ** 2 + (frame.y - view.y) ** 2 + (frame.z - view.z) ** 2;
+    return cars.sort((a, b) => away(a) - away(b)).slice(0, count);
+  }
+
   /** The last moment worth showing in the theatre. */
   get end(): number {
     return Math.max(...this.onTrack().map((actor) => actor.player.seconds)) + RUN_OUT;
@@ -751,7 +770,7 @@ export class GhostRuntime {
 
   private poseGhost(actor: Actor) {
     const { player, sample, frame } = actor;
-    const { t } = this;
+    const t = this.clock;
     player.sample(t, sample);
     const here = this.road.pose(sample.s, sample.lat, this.scratch);
     const h = 0.05;
@@ -802,6 +821,8 @@ export class GhostRuntime {
     if (car.onGrass) frame.y += Math.sin(car.progress * 1.9) * 0.025 + Math.sin(car.progress * 3.1) * 0.02;
     frame.rolled = car.progress;
 
+    // Standing still while paused is not somewhere the car has been.
+    if (!this.state.playing) return;
     this.trailClock += dt;
     while (this.trailClock >= 1 / TRAIL_RATE) {
       this.trailClock -= 1 / TRAIL_RATE;
@@ -847,7 +868,7 @@ export class GhostRuntime {
       out.rx = get(3); out.ry = get(4); out.rz = get(5);
       return out;
     }
-    const t = this.t - back;
+    const t = this.clock - back;
     return this.road.pose(actor.player.distanceAt(t), actor.player.lateralAt(t), out);
   }
 }

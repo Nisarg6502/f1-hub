@@ -25,7 +25,7 @@ import { carMaterial } from "./car-material";
 import { buildCarBody, buildWheel, WHEEL_RADIUS, WHEELS } from "./car-model";
 import { liverySheet } from "./livery";
 import { REFLECTED_MASK } from "./mirror";
-import { beaconAt, effectClock } from "./weather";
+import { beaconAt } from "./weather";
 
 interface Parts {
   body: BufferGeometry;
@@ -121,6 +121,8 @@ function Car({ runtime, id, parts, air, shade, fine }: {
     // Always see-through as far as the renderer knows, so thinning out does not
     // mean a new shader halfway round the lap.
     made.material.transparent = true;
+    // Three would draw its back, then its front, for something truly see-through.
+    made.material.forceSinglePass = true;
     return { ...made, sheet, solid: new MeshBasicMaterial({ colorWrite: false }) };
   }, [air, paint, second, code, number, fine]);
   useEffect(
@@ -176,8 +178,8 @@ function Car({ runtime, id, parts, air, shade, fine }: {
     material.opacity = solid;
     group.visible = solid > 0.01;
     uniforms.uBrake.value += ((sample.braking ? 1 : 0) - uniforms.uBrake.value) * 0.35;
-    uniforms.uBeacon.value = air.uWet.value * beaconAt(effectClock(runtime), runtime.onTrack().indexOf(who));
-    uniforms.uPace.value = sample.speed;
+    uniforms.uBeacon.value = air.uWet.value * beaconAt(runtime.clock, runtime.onTrack().indexOf(who));
+    uniforms.uRun.value = frame.rolled * 0.18 + runtime.clock * 0.4;
     uniforms.uSpin.value = Math.min(1, ((sample.speed / 3.6) * SHUTTER) / WHEEL_RADIUS / 1.1);
     bodies.current.forEach((mesh, i) => {
       if (!mesh) return;

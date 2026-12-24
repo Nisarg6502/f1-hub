@@ -44,6 +44,16 @@ function OwnDepths({ composer }: { composer: RefObject<Composer | null> }) {
   return null;
 }
 
+/** The composer follows the canvas when its size changes, but not when its sharpness does. */
+function Fit({ composer }: { composer: RefObject<Composer | null> }) {
+  const dpr = useThree((state) => state.viewport.dpr);
+  const size = useThree((state) => state.size);
+  useEffect(() => {
+    composer.current?.setSize(size.width, size.height);
+  }, [composer, dpr, size]);
+  return null;
+}
+
 /** Taking over the drawing, and drawing nothing: anything at priority 1 or up does. */
 function Hold() {
   useFrame(() => undefined, 1);
@@ -138,6 +148,23 @@ export default function GhostCanvas({
   const high = wanted === "high";
   const dpr = !high ? [1.5, 1.2, 1, 0.8][strain] : [1.5, 1.2, 1, 0.85][strain];
 
+  // Kept as one element: given new children, the composer throws its passes and
+  // buffers away and builds them again, and every button press would do that.
+  const lens = useMemo(
+    () => world && (
+      <EffectComposer ref={composer} enabled={warm} multisampling={strain < (high ? 2 : 1) ? 4 : 0}>
+        <Shutter runtime={runtime} taps={high ? (strain < 2 ? 14 : 9) : 6} still={reducedMotion} />
+        {strain < 3 ? (
+          <Bloom intensity={0.42} luminanceThreshold={1.15} luminanceSmoothing={0.5} mipmapBlur radius={0.72} />
+        ) : (
+          <></>
+        )}
+        <Film runtime={runtime} air={world.air} grain={grain} still={reducedMotion} />
+      </EffectComposer>
+    ),
+    [world, warm, strain, high, runtime, reducedMotion, grain],
+  );
+
   useEffect(() => {
     const hide = () => {
       if (document.hidden && runtime.driving) runtime.set({ playing: false });
@@ -170,15 +197,8 @@ export default function GhostCanvas({
           <Mirror runtime={runtime} uniforms={world.uniforms} size={strain === 0 ? 0.5 : 0.36} on={warm && high && strain < 3} />
           {warm ? <Shown onReady={show} /> : <Warm composer={composer} onReady={warmed} />}
           <OwnDepths composer={composer} />
-          <EffectComposer ref={composer} enabled={warm} multisampling={strain < (high ? 2 : 1) ? 4 : 0}>
-            <Shutter runtime={runtime} taps={high ? (strain < 2 ? 14 : 9) : 6} still={reducedMotion} />
-            {strain < 3 ? (
-              <Bloom intensity={0.42} luminanceThreshold={1.15} luminanceSmoothing={0.5} mipmapBlur radius={0.72} />
-            ) : (
-              <></>
-            )}
-            <Film runtime={runtime} air={world.air} grain={grain} still={reducedMotion} />
-          </EffectComposer>
+          {lens}
+          <Fit composer={composer} />
         </>
       )}
     </Canvas>

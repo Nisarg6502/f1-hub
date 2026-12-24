@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft, Play, Volume2, VolumeX } from "lucide-react";
 
-import { otherWeather } from "@/lib/ghost/conditions";
+import { forShow, isRaining, otherWeather } from "@/lib/ghost/conditions";
 import { formatLap } from "@/lib/ghost/lap";
 import { outlinePath, speedPaths } from "@/lib/ghost/speed-color";
 import type { GhostLap, GhostManifestEntry } from "@/lib/ghost/types";
@@ -98,6 +98,7 @@ export function TitleCard({
   const state = useGhost(runtime);
   const { guest } = runtime;
   const { pole } = entry;
+  const pretend = forShow(state.weather);
   return (
     <div className="absolute inset-0 flex items-end bg-gradient-to-t from-[#0a0908]/92 via-[#0a0908]/35 to-[#0a0908]/25">
       <Link
@@ -119,10 +120,11 @@ export function TitleCard({
           ) : (
             <>
               {pole.given} {pole.family}&rsquo;s pole lap, <span className="tabular-nums text-warm-100">{formatLap(pole.seconds)}</span>,{" "}
-              {runtime.conditions.rain && "set in the rain, "}
+              {isRaining(runtime.conditions, "real") && "set in the rain, "}
               with the rest of qualifying on the road beside it. <Provenance laps={runtime.payload.laps} />
             </>
           )}
+          {pretend && ` ${pretend}: the times are real.`}
         </p>
         <div className="mt-7 flex flex-wrap items-center gap-3 short:mt-4">
           {guest ? (

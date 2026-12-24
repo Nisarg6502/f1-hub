@@ -27,9 +27,6 @@ export function hash(n: number): number {
   return v - Math.floor(v);
 }
 
-/** The clock effects run on: the lap's own, so they can be wound back. */
-export const effectClock = (runtime: GhostRuntime) => (runtime.driving ? runtime.now : runtime.t);
-
 const cardGeometry = (count: number, corners: number[]) => {
   const geometry = new InstancedBufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(new Float32Array(corners), 3));
@@ -154,13 +151,13 @@ export function Spray({ runtime, air, quality }: { runtime: GhostRuntime; air: A
     const place = shape.getAttribute("aPlace") as InstancedBufferAttribute;
     const state = shape.getAttribute("aState") as InstancedBufferAttribute;
     const flow = shape.getAttribute("aFlow") as InstancedBufferAttribute;
-    const clock = effectClock(runtime);
+    const clock = runtime.clock;
     const p = pose.current;
-    const cars = runtime.onTrack().slice(0, MOST_CARS);
+    const cars = runtime.nearest(MOST_CARS);
     // Right behind the car you would see nothing but its water. Clear a window.
     paint.uniforms.uNear.value = runtime.view.close ? 13 : 3.5;
     let n = 0;
-    cars.forEach((actor, c) => {
+    cars.forEach(({ actor, index: c }) => {
       const f = actor.frame;
       const tail = { x: f.x - f.fx * 2.6, y: f.y + 0.4, z: f.z - f.fz * 2.6 };
       const beacon = beaconAt(clock, c);
@@ -299,7 +296,7 @@ export function Rain({ runtime, air, count, still }: { runtime: GhostRuntime; ai
   const last = useRef({ at: new Vector3(), clock: 0 });
   useFrame(() => {
     const { uniforms } = live.current;
-    const clock = effectClock(runtime);
+    const clock = runtime.clock;
     const { at, clock: before } = last.current;
     const dt = Math.abs(clock - before);
     const move = uniforms.uMove.value as Vector3;
@@ -357,7 +354,7 @@ export function Sparks({ runtime, air }: { runtime: GhostRuntime; air: AirUnifor
     const color = shape.getAttribute("aColor") as BufferAttribute;
     const { hero } = runtime;
     const life = 0.46;
-    const clock = effectClock(runtime);
+    const clock = runtime.clock;
     // They have to outshine the day, and water puts most of them out.
     const bright = (2.8 + 5 * weather.uDay.value) * (1 - 0.8 * weather.uWet.value);
     for (let i = 0; i < SPARKS; i += 1) {
@@ -396,7 +393,7 @@ export function Sparks({ runtime, air }: { runtime: GhostRuntime; air: AirUnifor
 
 function sparking(runtime: GhostRuntime, hero: Actor, born: number, age: number): number {
   if (runtime.driving) {
-    return hero.sample.speed > 285 && hash(Math.floor((runtime.now - age) * 2.2)) > 0.55 ? 0.9 : 0;
+    return hero.sample.speed > 285 && hash(Math.floor((runtime.clock - age) * 2.2)) > 0.55 ? 0.9 : 0;
   }
   const speed = hero.player.speedAt(born);
   if (speed < 262) return 0;

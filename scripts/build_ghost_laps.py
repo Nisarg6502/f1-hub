@@ -407,7 +407,7 @@ def manifest_entry(payload: dict) -> dict:
     }
 
 
-def refresh_conditions(year: int, round_no: int) -> dict | None:
+def refresh_conditions(year: int, round_no: int, write: bool = True) -> dict | None:
     """Rewrite only the conditions of a round that is already baked."""
     path = OUT_DIR / str(year) / f"{round_no}.json"
     old = json.loads(path.read_text(encoding="utf-8"))
@@ -418,8 +418,9 @@ def refresh_conditions(year: int, round_no: int) -> dict | None:
             payload["conditions"] = found
         if key != "conditions":
             payload[key] = value
-    text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    if write:
+        text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        path.write_text(text, encoding="utf-8", newline="\n")
     return found
 
 
@@ -440,11 +441,17 @@ def main() -> int:
         rounds = [int(r["round"]) for r in fetch.season_races(args.year)]
 
     if args.conditions:
+        missed = 0
         for round_no in rounds:
-            found = refresh_conditions(args.year, round_no)
+            try:
+                found = refresh_conditions(args.year, round_no, write=not args.no_write)
+            except (RoundRejected, fetch.FetchError, FileNotFoundError) as error:
+                missed += 1
+                print(f"R{round_no:02d} REJECTED {error}")
+                continue
             sun = found["sun"]["elevation"] if found else None
             print(f"R{round_no:02d} sun {sun} wet {found and found['wet']} {found and found['compound']}", flush=True)
-        return 0
+        return 1 if missed else 0
 
     existing = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.exists() else {}
     seasons = existing.get("seasons", {})

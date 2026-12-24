@@ -136,7 +136,7 @@ export default function CameraRig({
       fov = 46;
     } else if (choice === "onboard") {
       const shake = reducedMotion ? 0 : rush * 0.007;
-      const t = runtime.now * 60;
+      const t = runtime.clock * 60;
       const bx = frame.ux, by = frame.uy, bz = frame.uz;
       const h = 1.09 + Math.sin(t * 0.9) * shake;
       const back = 0.3;

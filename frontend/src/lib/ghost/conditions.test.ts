@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { direction, FINE, isWet, lookFor, otherWeather, timeOfDay, type GhostConditions } from "./conditions";
+import {
+  direction, FINE, forShow, isRaining, isWet, lookFor, otherWeather, timeOfDay, weatherWords, type GhostConditions,
+} from "./conditions";
 
 const at = (elevation: number, extra: Partial<GhostConditions> = {}): GhostConditions => ({
   ...FINE, sun: { azimuth: 250, elevation }, ...extra,
@@ -38,6 +40,23 @@ describe("lookFor", () => {
 
   it("keeps a drying road wet after the rain stops", () => {
     expect(lookFor(at(30, { wet: true }), "real")).toMatchObject({ wet: 1, rain: 0 });
+  });
+
+  it("does not rain on a dry road", () => {
+    const shower = at(30, { rain: true, compound: "SOFT" });
+    expect(isRaining(shower, "real")).toBe(false);
+    expect(lookFor(shower, "real")).toMatchObject({ wet: 0, rain: 0 });
+    expect(isRaining(wet, "real")).toBe(true);
+    expect(isRaining(shower, "rain")).toBe(true);
+  });
+
+  it("says so whenever the weather is made up", () => {
+    expect([forShow("real"), forShow("rain"), forShow("dry")]).toEqual([null, "Rain for show", "Dry road for show"]);
+    expect(weatherWords(wet, "real")).toBe(" in the rain");
+    expect(weatherWords(at(30), "rain")).toBe(" in rain added for show");
+    expect(weatherWords(wet, "dry")).toBe(" on a dry road, for show");
+    expect(weatherWords(at(30, { wet: true }), "real")).toBe(" on a wet road");
+    expect(weatherWords(at(30), "real")).toBe("");
   });
 
   it("turns the floodlights on at night and in the rain, not on a fine afternoon", () => {

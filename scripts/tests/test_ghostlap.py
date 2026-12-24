@@ -13,6 +13,7 @@ import pathlib
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import numpy as np
 
@@ -240,6 +241,28 @@ class ConditionsTest(unittest.TestCase):
         self.assertTrue(conditions.is_wet(shower, when, None))
         long_ago = [{"date": (when - timedelta(hours=2)).isoformat(), "rainfall": 1}]
         self.assertFalse(conditions.is_wet(long_ago, when, None))
+
+    def test_gaps_in_the_feed_leave_gaps_not_a_crash(self):
+        rows = {
+            "weather": [
+                {"date": None, "rainfall": 1},
+                {"date": "2026-06-21T14:00:30+00:00", "rainfall": None, "air_temperature": 21.44, "humidity": None},
+            ],
+            "stints": [
+                {"driver_number": 1, "lap_start": None, "lap_end": None, "compound": None},
+                {"driver_number": 4, "lap_start": 10, "lap_end": None, "compound": "SOFT"},
+            ],
+        }
+        pole = {"date_start": "2026-06-21T14:00:00+00:00", "driver_number": 4, "lap_number": 12}
+        with mock.patch.object(
+            conditions.fetch, "get_json", side_effect=lambda url, **_: rows["weather" if "/weather" in url else "stints"]
+        ):
+            found = conditions.for_session(1, pole, 51.0, 0.0)
+        self.assertEqual("SOFT", found["compound"])
+        self.assertEqual(21.4, found["air_c"])
+        self.assertFalse(found["rain"])
+        for missing in ("track_c", "humidity", "wind_ms", "wind_from"):
+            self.assertIsNone(found[missing])
 
 
 if __name__ == "__main__":
