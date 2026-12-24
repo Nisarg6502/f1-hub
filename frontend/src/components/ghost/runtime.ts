@@ -39,7 +39,7 @@ export function lightsLit(t: number): number {
 }
 
 export type Mode = "intro" | "watch" | "countdown" | "drive" | "result";
-export type CameraId = "director" | "chase" | "onboard" | "trackside" | "heli" | "map";
+export type CameraId = "director" | "cinema" | "chase" | "onboard" | "trackside" | "heli" | "map";
 
 /** Seconds of run-up shown before the line in the theatre. */
 export const RUN_IN = 3;
@@ -187,6 +187,12 @@ export class GhostRuntime {
     cuts: 0,
     /** How exposed the lens is to the rain, 0 to 1. */
     glass: 0,
+    /** How shallow the focus is, 0 to 1. Null leaves it to the length of the lens. */
+    soft: null as number | null,
+    /** How much of the water between the lens and the car in focus to leave out, 0 to 1. */
+    clear: 0,
+    /** How fast the film is running: under 1 in its slow-motion shots. */
+    pace: 1,
     /** World to clip space, column major. */
     matrix: new Float32Array(16),
   };
@@ -217,6 +223,7 @@ export class GhostRuntime {
   private readonly ahead: RoadPose = emptyPose();
   private readonly listeners = new Set<Listener>();
   private readonly frames = new Set<(dt: number) => void>();
+  private readonly drawn = new Set<(canvas: HTMLCanvasElement) => void>();
   state: GhostState;
 
   constructor(readonly payload: GhostPayload) {
@@ -315,7 +322,9 @@ export class GhostRuntime {
   }
 
   /** Called by the camera once it has settled for this frame. */
-  setView(camera: PerspectiveCamera, shot: { close: boolean; cut: boolean; map: boolean; glass: number }) {
+  setView(camera: PerspectiveCamera, shot: {
+    close: boolean; cut: boolean; map: boolean; glass: number; soft: number | null; clear: number; pace: number;
+  }) {
     const { view } = this;
     view.x = camera.position.x;
     view.y = camera.position.y;
@@ -326,6 +335,9 @@ export class GhostRuntime {
     view.rz = e[2] / flat;
     view.close = shot.close;
     view.glass = shot.glass;
+    view.soft = shot.soft;
+    view.clear = shot.clear;
+    view.pace = shot.pace;
     if (shot.cut) {
       view.cut = true;
       view.cuts += 1;
@@ -724,6 +736,21 @@ export class GhostRuntime {
 
   /* ---------------- The frame ---------------- */
 
+  /** How fast the lap is running, against the real thing. */
+  get pace(): number {
+    return this.driving ? 1 : this.state.rate * (this.state.camera === "cinema" ? this.view.pace : 1);
+  }
+
+  /** Called with the canvas once each frame has been drawn on it. */
+  onDrawn(listener: (canvas: HTMLCanvasElement) => void) {
+    this.drawn.add(listener);
+    return () => { this.drawn.delete(listener); };
+  }
+
+  show(canvas: HTMLCanvasElement) {
+    this.drawn.forEach((listener) => listener(canvas));
+  }
+
   tick(elapsed: number) {
     // A tab that was asleep should not teleport anybody.
     const dt = Math.min(0.05, Math.max(0, elapsed));
@@ -734,13 +761,14 @@ export class GhostRuntime {
       // By the real clock, so a slow machine waits no longer than a fast one.
       this.wind(Math.min(0.25, Math.max(0, elapsed)));
     } else if (this.state.playing) {
-      this.t += dt * this.state.rate;
+      this.t += dt * this.pace;
       if (this.t >= this.end) {
-        if (this.state.mode === "watch") {
+        if (this.state.mode === "watch" && this.state.camera !== "cinema") {
           this.t = this.end;
           this.set({ playing: false });
         } else {
-          // Behind the title and the result card the lap just keeps coming round.
+          // Behind the title and the result card, and as a film, the lap just
+          // keeps coming round.
           this.t = -RUN_IN;
           this.cut += 1;
         }

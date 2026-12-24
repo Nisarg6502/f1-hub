@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { ArrowLeft, Play, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, Clapperboard, Play, Volume2, VolumeX } from "lucide-react";
 
 import { forShow, isRaining, otherWeather } from "@/lib/ghost/conditions";
 import { formatLap } from "@/lib/ghost/lap";
@@ -86,13 +86,14 @@ function Provenance({ laps }: { laps: readonly GhostLap[] }) {
 }
 
 export function TitleCard({
-  runtime, entry, muted, onMute, onWatch, onDrive,
+  runtime, entry, muted, onMute, onWatch, onFilm, onDrive,
 }: {
   runtime: GhostRuntime;
   entry: GhostManifestEntry;
   muted: boolean;
   onMute: () => void;
   onWatch: () => void;
+  onFilm: () => void;
   onDrive: () => void;
 }) {
   const state = useGhost(runtime);
@@ -138,6 +139,7 @@ export function TitleCard({
               <QuietButton onClick={onDrive}>Drive against it</QuietButton>
             </>
           )}
+          <QuietButton onClick={onFilm}><Clapperboard size={18} />See it as a film</QuietButton>
           <button
             type="button"
             aria-pressed={!muted}

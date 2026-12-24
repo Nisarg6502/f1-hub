@@ -27,7 +27,7 @@ import { carMaterial } from "./car-material";
 import { buildCarBody, buildWheel, WHEEL_RADIUS, WHEELS } from "./car-model";
 import { liverySheet } from "./livery";
 import { REFLECTED_MASK } from "./mirror";
-import { beaconAt } from "./weather";
+import { beaconAt } from "./wake";
 
 interface Parts {
   body: BufferGeometry;

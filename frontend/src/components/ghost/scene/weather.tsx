@@ -1,25 +1,36 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
+import { BlendFunction, Effect, EffectAttribute } from "postprocessing";
 import {
   BufferAttribute,
   BufferGeometry,
   CustomBlending,
   DynamicDrawUsage,
+  HalfFloatType,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
+  Mesh,
   OneFactor,
   OneMinusSrcAlphaFactor,
+  Scene,
   ShaderMaterial,
+  Uniform,
+  Vector2,
   Vector3,
+  WebGLRenderTarget,
+  type Camera,
+  type PerspectiveCamera,
   type Texture,
+  type WebGLRenderer,
 } from "three";
 
 import { emptyPose } from "@/lib/ghost/road";
 import type { Actor, GhostRuntime } from "../runtime";
-import { AIR, MATHS, type AirUniforms } from "./air";
-import { sprayTexture } from "./textures";
+import { AIR, LAMPS, MATHS, type AirUniforms } from "./air";
+import { WAKE } from "./mist";
+import { NODES, WAKES, type WakeUniforms } from "./wake";
 
 /** A repeatable random number, so the same moment always looks the same. */
 export function hash(n: number): number {
@@ -36,282 +47,308 @@ const cardGeometry = (count: number, corners: number[]) => {
 };
 const SQUARE = [-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0];
 
-const MOST_CARS = 5;
-/** Seconds each kind of water stays in the air. */
-const JET_LIFE = 0.42;
-const PLUME_LIFE = 2.5;
-
 /**
- * Water off the tyres.
+ * Water coming off the tyres as water: thousands of short bright streaks, out
+ * sideways along the road from all four contact patches and up in an arc behind
+ * the back pair. The mist they turn into is drawn separately.
  *
- * Two sorts: jets, torn off each wheel and gone in under half a second, and the
- * plume they turn into, which hangs over the road for a couple of seconds. A
- * drop of it is never stored. Where every puff is follows from the clock and
- * the lap, so it runs backwards when the lap does and is right after a jump.
+ * Nothing is stored. Where each streak is follows from the lap clock and the
+ * path the car took, all of it on the graphics card.
  */
-export function Spray({ runtime, air, quality }: { runtime: GhostRuntime; air: AirUniforms; quality: "high" | "low" }) {
-  const jets = quality === "high" ? 150 : 44;
-  const plume = quality === "high" ? 92 : 34;
-  const each = jets + plume;
-  const texture = useMemo<Texture>(() => sprayTexture(quality === "high" ? 512 : 256), [quality]);
+export function Droplets({ air, wakes, each }: { air: AirUniforms; wakes: WakeUniforms; each: number }) {
   const geometry = useMemo(() => {
-    const total = each * MOST_CARS;
+    const total = each * WAKES;
     const out = cardGeometry(total, SQUARE);
-    for (const name of ["aPlace", "aState", "aFlow"]) {
-      out.setAttribute(name, new InstancedBufferAttribute(new Float32Array(total * 4), 4).setUsage(DynamicDrawUsage));
+    const seeds = new Float32Array(total * 4);
+    const who = new Float32Array(total);
+    for (let i = 0; i < total; i += 1) {
+      seeds.set([hash(i + 0.3), hash(i + 5.7), hash(i + 13.9), hash(i + 27.1)], i * 4);
+      who[i] = Math.floor(i / each);
     }
+    out.setAttribute("aSeed", new InstancedBufferAttribute(seeds, 4));
+    out.setAttribute("aWho", new InstancedBufferAttribute(who, 1));
     return out;
   }, [each]);
   const material = useMemo(
     () => new ShaderMaterial({
       transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
-      uniforms: { ...air, uPuffs: { value: texture }, uNear: { value: 1 } },
-      vertexShader: /* glsl */ `
-        attribute vec4 aPlace; // xyz, width
-        attribute vec4 aState; // seed, strength, red, height of the road
-        attribute vec4 aFlow;  // direction of travel, stretch
-        uniform float uNear;
-        ${MATHS}
-        ${AIR}
-        varying vec2 vUv;
-        varying float vAlpha;
-        varying float vHeight;
-        varying float vSoft;
-        varying vec3 vLight;
-        varying vec3 vWorld;
-        void main() {
-          float seed = aState.x;
-          vec3 at = aPlace.xyz;
-          vec4 mv = viewMatrix * vec4(at, 1.0);
-          vec3 flow = (viewMatrix * vec4(aFlow.xyz, 0.0)).xyz;
-          float turn = seed * 6.2831853;
-          vec2 corner = position.xy;
-          vec2 off;
-          if (aFlow.w > 0.0) {
-            // Drawn out along the way it was thrown.
-            vec2 along = flow.xy + vec2(1e-4, 0.0);
-            float seen = length(along);
-            along /= seen;
-            off = along * corner.x * (1.0 + aFlow.w * min(1.0, seen)) + vec2(-along.y, along.x) * corner.y;
-          } else {
-            off = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * corner;
-          }
-          mv.xy += off * aPlace.w;
-          vec4 world = inverse(viewMatrix) * mv;
-          vWorld = world.xyz;
-          vHeight = world.y - aState.w;
-          vSoft = 0.10 + aPlace.w * 0.16;
-          float cellular = floor(seed * 4.0);
-          vUv = (corner + 0.5 + vec2(mod(cellular, 2.0), floor(cellular * 0.5))) * 0.5;
-          float far = length(mv.xyz);
-          // Water straight off the tyres may come close; the cloud behind may not.
-          float room = aFlow.w > 0.0 ? min(uNear, 4.6) : uNear;
-          vAlpha = aState.y * smoothstep(room * 0.35, room, far);
-          float towards = max(dot(normalize(at - cameraPosition), uSunDir), 0.0);
-          vec3 light = mix(uHorizon, uZenith, 0.45) * 0.80 + uBounce * 0.2;
-          light += uSunLight * (0.075 + 0.30 * gPow(towards, 6.0)) * (1.0 - 0.8 * uCloud);
-          light += lampScatter(at) * 0.075;
-          vLight = light + vec3(1.0, 0.055, 0.035) * aState.z;
-          gl_Position = projectionMatrix * mv;
-          if (vAlpha < 0.003) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform sampler2D uPuffs;
-        ${MATHS}
-        ${AIR}
-        varying vec2 vUv;
-        varying float vAlpha;
-        varying float vHeight;
-        varying float vSoft;
-        varying vec3 vLight;
-        varying vec3 vWorld;
-        void main() {
-          vec4 puff = texture2D(uPuffs, vUv);
-          float a = puff.a * vAlpha * smoothstep(0.0, vSoft, vHeight);
-          vec3 col = throughAir(vLight * (0.62 + 0.62 * puff.r), vWorld);
-          gl_FragColor = vec4(col * a, a);
-        }`,
-    }),
-    [air, texture],
-  );
-  useEffect(() => () => geometry.dispose(), [geometry]);
-  useEffect(() => () => { material.dispose(); texture.dispose(); }, [material, texture]);
-  const live = useRef({ geometry, material });
-  useEffect(() => { live.current = { geometry, material }; }, [geometry, material]);
-  const pose = useRef(emptyPose());
-
-  useFrame(() => {
-    const { geometry: shape, material: paint } = live.current;
-    const wet = paint.uniforms.uWet.value as number;
-    // From up on the map a plume is smaller than a pixel.
-    if (wet <= 0 || runtime.mapView > 0) {
-      shape.instanceCount = 0;
-      return;
-    }
-    const place = shape.getAttribute("aPlace") as InstancedBufferAttribute;
-    const state = shape.getAttribute("aState") as InstancedBufferAttribute;
-    const flow = shape.getAttribute("aFlow") as InstancedBufferAttribute;
-    const clock = runtime.clock;
-    const p = pose.current;
-    const cars = runtime.nearest(MOST_CARS);
-    // Right behind the car you would see nothing but its water. Clear a window.
-    paint.uniforms.uNear.value = runtime.view.close ? 13 : 3.5;
-    let n = 0;
-    cars.forEach(({ actor, index: c }) => {
-      const f = actor.frame;
-      const tail = { x: f.x - f.fx * 2.6, y: f.y + 0.4, z: f.z - f.fz * 2.6 };
-      const beacon = beaconAt(clock, c);
-      for (let i = 0; i < each; i += 1) {
-        const jet = i < jets;
-        const life = jet ? JET_LIFE : PLUME_LIFE;
-        const phase = jet ? i / jets : (i - jets) / plume;
-        const turn = clock / life + phase;
-        const cycle = Math.floor(turn);
-        const age = (turn - cycle) * life;
-        const id = i * 7.31 + cycle * 13.7 + c * 101.3;
-        const speed = speedAt(runtime, actor, clock - age) / 3.6;
-        const thrown = Math.min(1, Math.max(0, (speed - 12) / 58));
-        runtime.trailAt(actor, age, p);
-        const r1 = hash(id), r2 = hash(id + 1.7), r3 = hash(id + 3.1), r4 = hash(id + 5.9);
-        const side = r1 < 0.5 ? -1 : 1;
-        // Which way was forward: right-hand vector turned a quarter.
-        const fx = p.rz, fz = -p.rx;
-        let along: number, across: number, up: number, size: number, alpha: number, stretch: number;
-        if (jet) {
-          const front = r4 < 0.3;
-          const pull = speed * (0.34 + 0.22 * r3);
-          along = (front ? 1.45 : -1.95) + pull * age;
-          across = side * (0.82 + age * (1.6 + 3.4 * r2) * (0.4 + thrown));
-          up = 0.12 + (0.5 + 5.2 * r3 * thrown) * age - 3.2 * age * age;
-          size = (front ? 0.2 : 0.3) + age * (3.0 + 3.6 * r2);
-          alpha = (front ? 0.12 : 0.21) * thrown * Math.min(1, age * 40) * (1 - age / life) ** 1.3;
-          stretch = 3.2;
-        } else {
-          const slow = 1 - Math.exp(-age * 1.9);
-          along = -2.3 + speed * (0.16 + 0.12 * r3) * slow;
-          across = side * (0.35 + 0.55 * r2) * (1 + age * 1.1) + (r4 - 0.5) * age * 1.6;
-          up = 0.35 + (0.7 + 3.5 * r3) * thrown * (1 - Math.exp(-age * 1.7));
-          size = 0.8 + (3.0 + 4.2 * r2) * (1 - Math.exp(-age * 1.35));
-          alpha = 0.27 * thrown * Math.min(1, age * 9) * (1 - age / life) ** 1.25;
-          stretch = 0;
-        }
-        const x = p.x + fx * along + p.rx * across;
-        const y = p.y + Math.max(0.05, up);
-        const z = p.z + fz * along + p.rz * across;
-        const d2 = (x - tail.x) ** 2 + (y - tail.y) ** 2 + (z - tail.z) ** 2;
-        place.setXYZW(n, x, y, z, size);
-        state.setXYZW(n, r2, alpha * wet, (beacon * 0.22) / (0.5 + d2 * 0.6), p.y);
-        flow.setXYZW(n, fx, 0.12, fz, stretch);
-        n += 1;
-      }
-    });
-    shape.instanceCount = n;
-    for (const attribute of [place, state, flow]) {
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, n * 4);
-      attribute.needsUpdate = true;
-    }
-  }, -1);
-  return <mesh geometry={geometry} material={material} frustumCulled={false} renderOrder={8} />;
-}
-
-/** The light on the back of a car in the wet: four flashes a second. */
-export function beaconAt(clock: number, car: number): number {
-  return (((clock * 3.6 + car * 0.31) % 1) + 1) % 1 < 0.55 ? 1 : 0.12;
-}
-
-function speedAt(runtime: GhostRuntime, actor: Actor, t: number): number {
-  return runtime.driving && actor === runtime.you ? actor.sample.speed : actor.player.speedAt(t);
-}
-
-/** Rain falling through the space around the camera. */
-export function Rain({ runtime, air, count, still }: { runtime: GhostRuntime; air: AirUniforms; count: number; still: boolean }) {
-  const { camera } = useThree();
-  const geometry = useMemo(() => {
-    const out = cardGeometry(count, SQUARE);
-    const seeds = new Float32Array(count * 4);
-    for (let i = 0; i < count; i += 1) seeds.set([hash(i + 0.1), hash(i + 7.3), hash(i + 19.7), hash(i + 31.1)], i * 4);
-    out.setAttribute("aSeed", new InstancedBufferAttribute(seeds, 4));
-    return out;
-  }, [count]);
-  const material = useMemo(
-    () => new ShaderMaterial({
-      transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
-      uniforms: { ...air, uCam: { value: new Vector3() }, uMove: { value: new Vector3() }, uClock: { value: 0 } },
+      uniforms: { ...air, ...wakes },
       vertexShader: /* glsl */ `
         attribute vec4 aSeed;
-        uniform vec3 uCam;
-        uniform vec3 uMove;
-        uniform float uClock;
+        attribute float aWho;
         ${MATHS}
         ${AIR}
+        ${WAKE}
         varying float vAlpha;
         varying vec2 vCorner;
         varying vec3 vLight;
+        float roll(float n) { return fract(sin(n * 127.1 + 3.3) * 43758.5453); }
         void main() {
-          vec3 size = vec3(34.0, 18.0, 34.0);
-          vec3 fall = vec3(1.6, -9.5 - 2.0 * aSeed.w, 0.9);
-          // A long lens looks past the rain around the camera, at the rain further on.
-          float zoom = clamp(projectionMatrix[1][1] / 1.9, 1.0, 6.0);
-          vec3 ahead = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
-          vec3 middle = uCam + ahead * 15.0 * (zoom - 1.0);
-          vec3 local = mod(aSeed.xyz * size + fall * uClock - middle, size) - size * 0.5;
-          vec3 at = middle + local;
-          // A drop is a streak because the shutter is open while it falls past.
-          vec3 streak = (fall - uMove) * 0.018;
+          vAlpha = 0.0;
+          vCorner = position.xy * 2.0;
+          vLight = vec3(0.0);
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          int c = int(aWho + 0.5);
+          if (c >= uWakes) return;
+          float life = mix(0.13, 0.62, aSeed.w * aSeed.w);
+          float turn = uClock / life + aSeed.x;
+          float cycle = floor(turn);
+          float age = (turn - cycle) * life;
+          float id = aSeed.y * 91.0 + cycle * 0.73 + aWho * 7.1;
+          float r1 = roll(id), r2 = roll(id + 1.7), r3 = roll(id + 3.1), r4 = roll(id + 5.9);
+          int from = c * ${NODES};
+          int i = 0;
+          for (int k = 1; k < ${NODES} - 1; k++) if (uSide[from + k].w <= age) i = k;
+          vec4 s0 = uSide[from + i], s1 = uSide[from + i + 1];
+          float u = clamp((age - s0.w) / (s1.w - s0.w), 0.0, 1.0);
+          vec3 at = mix(uNode[from + i].xyz, uNode[from + i + 1].xyz, u);
+          vec2 right = normalize(mix(s0.xy, s1.xy, u) + 1e-5);
+          vec2 ahead = vec2(right.y, -right.x);
+          float thrown = mix(s0.z, s1.z, u);
+          float speed = uGone[c].y * 27.8;
+
+          bool front = r4 < 0.34;
+          bool arc = !front && r3 > 0.52;
+          float way = r1 < 0.5 ? -1.0 : 1.0;
+          float drag = arc ? 3.4 : 5.0;
+          float gone = (1.0 - exp(-drag * age)) / drag;
+          float left = exp(-drag * age);
+          float carry = speed * (arc ? mix(0.30, 0.62, r2) : mix(0.42, 0.90, r2));
+          float out_ = arc ? mix(0.6, 3.6, r2 * r2) : mix(1.5, front ? 8.0 : 11.0, r2 * r2) * thrown;
+          float up = arc ? mix(3.0, 15.5, r3 * r2) * thrown : mix(0.15, 3.0, aSeed.z * aSeed.z) * thrown;
+          float across = way * (0.80 + (aSeed.z - 0.4) * 0.32 + out_ * gone);
+          float along = (front ? 1.55 : -1.86) + carry * gone;
+          float high = 0.05 + up * gone - 2.4 * age * age;
+          at.xz += ahead * along + right * across;
+          at.y += max(high, 0.02);
+          vec3 going = vec3(ahead * carry * left + right * way * out_ * left, up * left - 4.8 * age).xzy;
+
+          vec3 streak = going * min(0.0115, distance(at, cameraPosition) * 0.10 / max(length(going), 1.0));
           vec3 a = (viewMatrix * vec4(at, 1.0)).xyz;
           vec3 b = (viewMatrix * vec4(at + streak, 1.0)).xyz;
-          // On screen, from a to b. The other way round, every card shows its back
-          // and is never drawn. (Ahead of the camera is negative z.)
-          vec2 along = normalize(a.xy / min(a.z, -0.1) - b.xy / min(b.z, -0.1) + vec2(1e-5, 0.0));
-          vec3 mv = mix(a, b, position.x + 0.5);
+          if (a.z > -0.4 || b.z > -0.4) return;
+          vec2 along2 = normalize(a.xy / min(a.z, -0.1) - b.xy / min(b.z, -0.1) + vec2(1e-5, 0.0));
+          float fat = mix(0.008, 0.030, r2 * aSeed.z) * (1.0 + age * 2.5);
+          vec3 mv = mix(a, b, position.x * 1.3 + 0.5);
           float far = -mv.z;
-          float wide = max(0.004, far * 0.0011 / zoom);
-          mv.xy += vec2(-along.y, along.x) * position.y * wide * 2.0;
-          float d = length(local);
-          vAlpha = uRain * smoothstep(17.0, 9.0, d) * smoothstep(0.5, 1.8, far) * (0.004 / wide) * (0.35 + 0.65 * aSeed.w) * (1.0 + 1.1 * uDay);
-          // Through a long lens the nearest drops would be bars across the picture.
-          vAlpha *= 1.0 - smoothstep(0.0045, 0.010, wide * projectionMatrix[1][1] / far);
-          vCorner = position.xy * 2.0;
-          vec3 light = mix(uHorizon, uZenith, 0.3) * (1.35 + 0.55 * uDay) + uSunLight * 0.1 + lampScatter(at) * 0.16;
+          // As a share of the picture's height, so none is a slab across the lens.
+          float tall = far / projectionMatrix[1][1];
+          float wide = clamp(fat, tall * 0.0012, tall * 0.0042);
+          mv.xy += vec2(-along2.y, along2.x) * position.y * wide * 2.0;
+          vAlpha = thrown * min(1.0, age * 45.0) * gPow(1.0 - age / life, 1.2) * min(fat / wide, 1.0)
+            * mix(0.16, 0.55, aSeed.z) * smoothstep(0.8, 5.0, far) * smoothstep(120.0, 50.0, far);
+          vec3 light = mix(uHorizon, uZenith, 0.4) * 1.15 + uSunLight * 0.10 * (1.0 - 0.8 * uCloud) + lampScatter(at) * 0.20;
+          vec3 off = at - uTail[c].xyz;
+          light += vec3(1.0, 0.04, 0.02) * uTail[c].w * 0.30 / (0.12 + dot(off, off));
           vLight = light;
           gl_Position = projectionMatrix * vec4(mv, 1.0);
-          if (a.z > -0.3 || b.z > -0.3) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         }`,
       fragmentShader: /* glsl */ `
         varying float vAlpha;
         varying vec2 vCorner;
         varying vec3 vLight;
         void main() {
-          float a = vAlpha * (1.0 - vCorner.y * vCorner.y) * (1.0 - vCorner.x * vCorner.x) * 0.75;
-          gl_FragColor = vec4(vLight * a, a * 0.7);
+          float a = vAlpha * (1.0 - vCorner.y * vCorner.y) * (1.0 - vCorner.x * vCorner.x);
+          gl_FragColor = vec4(vLight * a, a * 0.8);
         }`,
     }),
-    [air],
+    [air, wakes],
   );
   useEffect(() => () => geometry.dispose(), [geometry]);
   useEffect(() => () => material.dispose(), [material]);
-  const live = useRef(material);
-  useEffect(() => { live.current = material; }, [material]);
-  const last = useRef({ at: new Vector3(), clock: 0 });
-  useFrame(() => {
-    const { uniforms } = live.current;
-    const clock = runtime.clock;
-    const { at, clock: before } = last.current;
-    const dt = Math.abs(clock - before);
-    const move = uniforms.uMove.value as Vector3;
-    if (dt > 1e-4 && !still) {
-      move.copy(camera.position).sub(at).divideScalar(dt);
-      // A cut is not a fast camera.
-      if (move.length() > 130) move.setScalar(0);
-    } else if (still) move.setScalar(0);
-    at.copy(camera.position);
-    last.current.clock = clock;
-    uniforms.uCam.value.copy(camera.position);
-    uniforms.uClock.value = 500 + clock;
-  });
-  return <mesh geometry={geometry} material={material} frustumCulled={false} renderOrder={9} />;
+  return <mesh geometry={geometry} material={material} frustumCulled={false} renderOrder={8} />;
 }
+
+/** The rain laid over the picture. */
+const FALLING = /* glsl */ `
+  uniform sampler2D uDrops;
+  uniform float uOn;
+  void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+    outputColor = inputColor;
+    if (uOn < 0.5) return;
+    vec4 drops = textureLod(uDrops, uv, 0.0);
+    outputColor.rgb = inputColor.rgb * (1.0 - drops.a) + drops.rgb;
+  }
+`;
+
+/**
+ * Falling rain, drawn apart from the scene.
+ *
+ * Each drop is already a streak as long as the shutter was open. Drawn with
+ * everything else it would be smeared a second time, by whatever was moving
+ * behind it, into the long scratches that look like nothing but a filter.
+ */
+class RainEffect extends Effect {
+  private readonly target = new WebGLRenderTarget(4, 4, { type: HalfFloatType, depthBuffer: false });
+  private readonly scene = new Scene();
+  readonly asides = [this.scene];
+  camera: Camera | null = null;
+  on = false;
+
+  constructor(readonly mesh: Mesh<InstancedBufferGeometry, ShaderMaterial>) {
+    super("Falling", FALLING, {
+      attributes: EffectAttribute.DEPTH,
+      blendFunction: BlendFunction.NORMAL,
+      uniforms: new Map<string, Uniform>([["uDrops", new Uniform(null)], ["uOn", new Uniform(0)]]),
+    });
+    this.uniforms.get("uDrops")!.value = this.target.texture;
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+  }
+
+  setDepthTexture(depth: Texture) {
+    this.mesh.material.uniforms.uDepth.value = depth;
+  }
+
+  setSize(width: number, height: number) {
+    this.target.setSize(width, height);
+    this.mesh.material.uniforms.uPixels.value.set(width, height);
+  }
+
+  update(renderer: WebGLRenderer) {
+    this.uniforms.get("uOn")!.value = this.on && this.camera ? 1 : 0;
+    if (!this.on || !this.camera) return;
+    const before = renderer.getRenderTarget();
+    const alpha = renderer.getClearAlpha();
+    renderer.setRenderTarget(this.target);
+    renderer.setClearAlpha(0);
+    renderer.clear(true, false, false);
+    renderer.render(this.scene, this.camera);
+    renderer.setClearAlpha(alpha);
+    renderer.setRenderTarget(before);
+  }
+
+  dispose() {
+    this.target.dispose();
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+    super.dispose();
+  }
+}
+
+function rainMaterial(air: AirUniforms): ShaderMaterial {
+  return new ShaderMaterial({
+    transparent: true, depthWrite: false, depthTest: false,
+    blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
+    uniforms: {
+      ...air, uCam: { value: new Vector3() }, uMove: { value: new Vector3() }, uClock: { value: 0 },
+      uDepth: { value: null }, uPixels: { value: new Vector2(4, 4) }, uRange: { value: new Vector2(0.25, 9000) },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec4 aSeed;
+      uniform vec3 uCam;
+      uniform vec3 uMove;
+      uniform float uClock;
+      uniform vec2 uPixels;
+      ${MATHS}
+      ${AIR}
+      varying float vAlpha;
+      varying float vFar;
+      varying vec2 vCorner;
+      varying vec3 vLight;
+      void main() {
+        vec3 size = vec3(30.0, 15.0, 30.0);
+        vec3 fall = vec3(1.4, -8.6 - 2.2 * aSeed.w, 0.8);
+        // A long lens looks past the rain around the camera, at the rain further on.
+        float zoom = clamp(projectionMatrix[1][1] / 1.9, 1.0, 7.0);
+        vec3 ahead = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+        vec3 middle = uCam + ahead * (6.0 + 15.0 * (zoom - 1.0));
+        vec3 local = mod(aSeed.xyz * size + fall * uClock - middle, size) - size * 0.5;
+        vec3 at = middle + local;
+        // A drop is a streak because the shutter is open while it falls past.
+        vec3 streak = (fall - uMove) * 0.0105;
+        vec3 a = (viewMatrix * vec4(at, 1.0)).xyz;
+        vec3 b = (viewMatrix * vec4(at + streak, 1.0)).xyz;
+        vAlpha = 0.0; vFar = 0.0; vCorner = position.xy * 2.0; vLight = vec3(0.0);
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        if (a.z > -0.5 || b.z > -0.5) return;
+        vec4 ca = projectionMatrix * vec4(a, 1.0), cb = projectionMatrix * vec4(b, 1.0);
+        vec2 pa = ca.xy / ca.w * uPixels * 0.5, pb = cb.xy / cb.w * uPixels * 0.5;
+        vec2 run = pb - pa;
+        float length_ = max(length(run), 0.5);
+        run /= length_;
+        // The eye catches a fleck, not a line across the picture.
+        float most = uPixels.y * mix(0.010, 0.034, aSeed.w * aSeed.w);
+        float shown = min(length_, most);
+        float px = uPixels.y / 900.0;
+        // A drop is about three millimetres. Most are less than a pixel wide.
+        float real = 0.0032 * projectionMatrix[1][1] * uPixels.y * 0.5 / -a.z;
+        float wide = clamp(real, 1.15 * px, 2.6 * px);
+        vec2 middle2 = (pa + pb) * 0.5 + run * position.x * (shown + wide) + vec2(-run.y, run.x) * position.y * wide * 2.0;
+        gl_Position = vec4(middle2 / (uPixels * 0.5), 0.0, 1.0);
+        vFar = -a.z;
+        float edge = max(max(abs(local.x), abs(local.z)) / 15.0, abs(local.y) / 7.5);
+        // Spread over its streak, a drop gets fainter the faster it goes past.
+        vAlpha = uRain * smoothstep(1.0, 0.72, edge) * smoothstep(0.5, 2.2, vFar)
+          * clamp(real / wide, 0.12, 1.0) * mix(0.10, 0.85, aSeed.w * aSeed.w * aSeed.w) * clamp(most / length_ * 1.6, 0.30, 1.0);
+        vec3 ray = normalize(at - uCam);
+        float lamps = 0.0;
+        for (int l = 0; l < ${LAMPS}; l++) {
+          if (l >= uLampCount) break;
+          vec3 to = uLamps[l].xyz - at;
+          float d2 = dot(to, to);
+          float toward = max(dot(ray, to) / sqrt(d2 + 0.01), 0.0);
+          lamps += uLamps[l].w / (14.0 + d2) * (0.35 + 2.6 * gPow(toward, 10.0));
+        }
+        vLight = mix(uHorizon, uZenith, 0.3) * (0.85 + 0.75 * uDay) + uSunLight * 0.06
+          + LAMP_TINT * lamps * LAMP_POWER * uLampsOn * 0.24;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uDepth;
+      uniform vec2 uPixels;
+      uniform vec2 uRange;
+      varying float vAlpha;
+      varying float vFar;
+      varying vec2 vCorner;
+      varying vec3 vLight;
+      void main() {
+        float d = texture2D(uDepth, gl_FragCoord.xy / uPixels).r;
+        float solid = uRange.x * uRange.y / (uRange.y - d * (uRange.y - uRange.x));
+        if (solid < vFar) discard;
+        float a = vAlpha * (1.0 - vCorner.y * vCorner.y) * (1.0 - vCorner.x * vCorner.x * vCorner.x * vCorner.x) * 0.62;
+        gl_FragColor = vec4(vLight * a, a * 0.55);
+      }`,
+  });
+}
+
+export const Rain = forwardRef<RainEffect, { runtime: GhostRuntime; air: AirUniforms; count: number; still: boolean }>(
+  function Rain({ runtime, air, count, still }, ref) {
+    const camera = useThree((state) => state.camera) as PerspectiveCamera;
+    const effect = useMemo(() => {
+      const geometry = cardGeometry(count, SQUARE);
+      const seeds = new Float32Array(count * 4);
+      for (let i = 0; i < count; i += 1) seeds.set([hash(i + 0.1), hash(i + 7.3), hash(i + 19.7), hash(i + 31.1)], i * 4);
+      geometry.setAttribute("aSeed", new InstancedBufferAttribute(seeds, 4));
+      return new RainEffect(new Mesh(geometry, rainMaterial(air)));
+    }, [air, count]);
+    useEffect(() => () => effect.dispose(), [effect]);
+    useImperativeHandle(ref, () => effect, [effect]);
+    const live = useRef(effect);
+    useEffect(() => { live.current = effect; }, [effect]);
+    const last = useRef({ at: new Vector3(), clock: 0, cuts: -1 });
+    useFrame(() => {
+      const rain = live.current;
+      const { uniforms } = rain.mesh.material;
+      const { clock, view } = runtime;
+      const { at, clock: before, cuts } = last.current;
+      const dt = Math.abs(clock - before);
+      const move = uniforms.uMove.value as Vector3;
+      if (still) move.setScalar(0);
+      // A cut is not a fast camera.
+      else if (cuts !== view.cuts) move.setScalar(0);
+      else if (dt > 1e-4) move.copy(camera.position).sub(at).divideScalar(dt).clampLength(0, 110);
+      at.copy(camera.position);
+      last.current.clock = clock;
+      last.current.cuts = view.cuts;
+      uniforms.uCam.value.copy(camera.position);
+      uniforms.uClock.value = 500 + clock;
+      uniforms.uRange.value.set(camera.near, camera.far);
+      rain.camera = camera;
+      rain.on = (uniforms.uRain.value as number) > 0 && runtime.mapView === 0;
+    }, 0);
+    return <primitive object={effect} dispose={null} />;
+  },
+);
 
 const SPARKS = 110;
 

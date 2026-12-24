@@ -18,6 +18,7 @@ import { Tower } from "./tower";
 
 export const CAMERAS: { value: CameraId; label: string }[] = [
   { value: "director", label: "TV" },
+  { value: "cinema", label: "Film" },
   { value: "chase", label: "Chase" },
   { value: "onboard", label: "Onboard" },
   { value: "heli", label: "Heli" },
@@ -40,6 +41,11 @@ export function nextCamera(runtime: GhostRuntime) {
   runtime.set({ camera: list[(at + 1) % list.length].value });
 }
 
+export function toggleFullscreen() {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void document.documentElement.requestFullscreen?.().catch(() => undefined);
+}
+
 /** Rain on a lap that had none, or the other way round. */
 export function changeWeather(runtime: GhostRuntime) {
   runtime.set({ weather: runtime.state.weather === "real" ? otherWeather(runtime.conditions) : "real" });
@@ -55,11 +61,6 @@ export function WatchHud({
   const pretend = forShow(state.weather);
   const WeatherIcon = raining ? CloudRain : Sun;
   const CameraIcon = state.camera === "map" ? MapIcon : state.camera === "director" ? Clapperboard : Video;
-
-  const fullscreen = () => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void document.documentElement.requestFullscreen?.().catch(() => undefined);
-  };
 
   return (
     <div ref={root} className="pointer-events-none absolute inset-0 [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_[role=slider]]:pointer-events-auto">
@@ -87,7 +88,7 @@ export function WatchHud({
           {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </RoundButton>
         <div className="hidden items-center gap-3 sm:flex">
-          <RoundButton label="Full screen" onClick={fullscreen}><Maximize size={18} /></RoundButton>
+          <RoundButton label="Full screen" onClick={toggleFullscreen}><Maximize size={18} /></RoundButton>
           <MainButton onClick={onDrive}>Drive it</MainButton>
         </div>
       </header>

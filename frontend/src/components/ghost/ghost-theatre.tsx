@@ -14,11 +14,12 @@ import type { TrackSceneryPayload } from "@/lib/track-scenery";
 import { GhostAudio } from "./audio";
 import { DriveControls } from "./controls";
 import { DriveBriefing, Loading, PauseCard, TitleCard, Unavailable } from "./hud/cards";
+import { CinemaHud } from "./hud/cinema-hud";
 import { DriveHud } from "./hud/drive-hud";
 import { ResultCard } from "./hud/result-card";
 import { useEachFrame, useGhost } from "./hud/shared";
 import { changeWeather, nextCamera, WatchHud } from "./hud/watch-hud";
-import { GhostRuntime } from "./runtime";
+import { GhostRuntime, type CameraId } from "./runtime";
 import { loadGhostScenery } from "./scenery";
 
 // three.js is most of a megabyte. The title appears without waiting for it.
@@ -177,6 +178,13 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     runtime.startDrive();
   }, [audio, runtime]);
+  /** Into the film and back out to whichever camera it was. */
+  const camera = useRef<CameraId>("director");
+  const film = useCallback(() => {
+    const now = runtime.state.camera;
+    if (now !== "cinema") camera.current = now;
+    runtime.set(now === "cinema" ? { camera: camera.current } : { camera: "cinema", playing: true });
+  }, [runtime]);
   const pause = useCallback(() => runtime.set({ playing: false }), [runtime]);
   const leave = useCallback(() => {
     runtime.watch({
@@ -196,6 +204,7 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
   // back where it was, or to the controls if that button has gone.
   const stage = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
+  const filming = state.mode === "watch" && state.camera === "cinema";
   const covered = briefing || (driving && !state.playing);
   const brief = () => {
     opener.current = document.activeElement;
@@ -207,7 +216,7 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
     opener.current = null;
     if (back instanceof HTMLElement && back !== document.body && back.isConnected) back.focus({ preventScroll: true });
     else if (state.mode !== "intro") stage.current?.focus({ preventScroll: true });
-  }, [covered, driving, state.mode]);
+  }, [covered, driving, state.mode, filming]);
 
   useEffect(() => {
     if (!driving) return;
@@ -237,13 +246,15 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
       else if (event.code === "KeyC") { if (!held) nextCamera(runtime); }
       else if (event.code === "KeyR") { if (!held) changeWeather(runtime); }
       else if (event.code === "KeyM") { if (!held) mute(); }
+      else if (event.code === "KeyF") { if (!held) film(); }
+      else if (event.code === "Escape" && filming) { if (!held) film(); }
       else if (event.code === "KeyH") { if (!held) setClean((value) => !value); }
       else return;
       event.preventDefault();
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [state.mode, briefing, runtime, mute]);
+  }, [state.mode, briefing, runtime, mute, film, filming]);
 
   return (
     <>
@@ -263,9 +274,12 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
         </div>
         {!ready && <Loading entry={entry} status="Building the circuit" />}
         {ready && state.mode === "intro" && (
-          <TitleCard runtime={runtime} entry={entry} muted={muted} onMute={() => setMuted(!muted)} onWatch={() => { audio.setMuted(muted); watch(); }} onDrive={() => { audio.setMuted(muted); brief(); }} />
+          <TitleCard runtime={runtime} entry={entry} muted={muted} onMute={() => setMuted(!muted)} onWatch={() => { audio.setMuted(muted); watch(); }} onFilm={() => { audio.setMuted(muted); watch(); film(); }} onDrive={() => { audio.setMuted(muted); brief(); }} />
         )}
-        {state.mode === "watch" && !clean && (
+        {filming && !clean && (
+          <CinemaHud runtime={runtime} audio={audio} muted={muted} onMute={mute} onLeave={film} />
+        )}
+        {state.mode === "watch" && !filming && !clean && (
           <WatchHud runtime={runtime} muted={muted} onMute={mute} onDrive={() => { runtime.set({ playing: false }); brief(); }} />
         )}
         {driving && (

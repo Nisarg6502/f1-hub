@@ -133,8 +133,8 @@ export function lookFor(conditions: GhostConditions, choice: WeatherChoice, clou
   const dull = 0.3 + 0.5 * smooth(5, 45, elevation);
   const greyZenith: Rgb = scale([0.42, 0.455, 0.5], dull);
   const greyHorizon: Rgb = scale([0.6, 0.63, 0.67], dull);
-  const nightZenith: Rgb = rain ? [0.0065, 0.0078, 0.0102] : [0.0022, 0.0031, 0.0062];
-  const nightHorizon: Rgb = rain ? [0.021, 0.0235, 0.027] : [0.0125, 0.0125, 0.0175];
+  const nightZenith: Rgb = rain ? [0.0125, 0.0147, 0.0165] : [0.0022, 0.0031, 0.0062];
+  const nightHorizon: Rgb = rain ? [0.027, 0.031, 0.0335] : [0.0125, 0.0125, 0.0175];
 
   const zenith = mix(nightZenith, mix(clearZenith, greyZenith, grey), day);
   const horizon = mix(nightHorizon, mix(clearHorizon, greyHorizon, grey), day);

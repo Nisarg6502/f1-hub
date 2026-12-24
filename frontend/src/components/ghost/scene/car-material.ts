@@ -224,12 +224,12 @@ export function carMaterial(
     normal: /* glsl */ `
       if (uWet > 0.0 && vPart < 7.5) {
         // Beads of water, pulled back along the car by the wind.
-        vec2 w = vec2(vBody.z * 34.0, (abs(vFacing.y) > 0.6 ? vBody.x : vBody.y) * 90.0);
+        vec2 w = vec2(vBody.z * 46.0, (abs(vFacing.y) > 0.6 ? vBody.x : vBody.y) * 190.0);
         float near = 1.0 - smoothstep(0.25, 0.9, max(fwidth(w.x), fwidth(w.y)));
         if (near > 0.0) {
           w.x += uRun;
           float a = gNoise(w), b = gNoise(w + vec2(0.35, 0.0)), c = gNoise(w + vec2(0.0, 0.35));
-          normal = normalize(normal + vec3(a - b, a - c, 0.0) * 0.34 * near * uWet);
+          normal = normalize(normal + vec3(a - b, a - c, 0.0) * 0.13 * near * uWet);
         }
       }`,
     material: /* glsl */ `
@@ -237,7 +237,10 @@ export function carMaterial(
       material.clearcoatRoughness = max(gCoatRough, 0.03);`,
     emissive: /* glsl */ `
       if (${is(PART.light)}) {
-        totalEmissiveRadiance += vec3(1.0, 0.018, 0.012) * (0.12 + 26.0 * uBeacon + 2.5 * uBrake);
+        // Rows of small lights, not a glowing tile.
+        vec2 led = fract(vBody.xy * 58.0) - 0.5;
+        float lit = mix(smoothstep(0.42, 0.12, length(led)) * 2.4, 1.0, smoothstep(0.3, 0.9, fwidth(vBody.x) * 58.0));
+        totalEmissiveRadiance += vec3(1.0, 0.006, 0.004) * lit * (0.05 + 1.9 * uBeacon + 1.1 * uBrake);
       } else if (${is(PART.screen)}) {
         totalEmissiveRadiance += vec3(0.10, 0.55, 0.75) * 0.35;
       }`,

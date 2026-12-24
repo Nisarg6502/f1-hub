@@ -216,8 +216,8 @@ export function roadMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
         gRough = mix(gRough, mix(0.24, 0.05, pools), uWet);
         gSlope *= 1.0 - 0.86 * gFilm;
         if (uRain > 0.0) {
-          float close = 1.0 - smoothstep(9.0, 26.0, distance(vWorld, cameraPosition));
-          if (close > 0.0) gSlope += (drops(at * 3.1, uTime * 1.9) + drops(at * 4.7 + 5.0, uTime * 2.3)) * 0.42 * close * uRain;
+          float close = 1.0 - smoothstep(0.08, 0.35, max(length(dFdx(at)), length(dFdy(at))) * 4.7);
+          if (close > 0.0) gSlope += (drops(at * 3.1, uTime * 1.9) + drops(at * 4.7 + 5.0, uTime * 2.3)) * 0.20 * close * uRain;
         }
         // Water runs across the road, and shivers.
         vec2 run = texture2D(uGrit, vec2(vLat * 0.21, vDist * 0.045) + vec2(uTime * 0.05, 0.0)).ba - 0.502;
