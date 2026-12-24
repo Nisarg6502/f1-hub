@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 
 import { usePrefersReducedMotion, useWebglSupported } from "@/components/track3d/use-track-geometry";
 import { track } from "@/lib/analytics";
+import { timeOfDay, weatherWords } from "@/lib/ghost/conditions";
 import { loadBest, saveBest } from "@/lib/ghost/bests";
 import { LapPlayer } from "@/lib/ghost/lap";
 import { decodeGhost, DEFAULT_INITIALS, encodeGhost, type GhostContext } from "@/lib/ghost/share";
@@ -16,7 +17,7 @@ import { DriveBriefing, Loading, PauseCard, TitleCard, Unavailable } from "./hud
 import { DriveHud } from "./hud/drive-hud";
 import { ResultCard } from "./hud/result-card";
 import { useEachFrame, useGhost } from "./hud/shared";
-import { nextCamera, WatchHud } from "./hud/watch-hud";
+import { changeWeather, nextCamera, WatchHud } from "./hud/watch-hud";
 import { GhostRuntime } from "./runtime";
 import { loadGhostScenery } from "./scenery";
 
@@ -29,6 +30,8 @@ const onPointerChange = (listener: () => void) => {
   query.addEventListener("change", listener);
   return () => query.removeEventListener("change", listener);
 };
+const HOUR = { night: "at night", dusk: "at dusk", evening: "in the evening", day: "by day" } as const;
+
 /** Fingers rather than a mouse. */
 const useTouch = () => useSyncExternalStore(onPointerChange, () => window.matchMedia(COARSE).matches, () => false);
 
@@ -225,13 +228,16 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
     if (state.mode !== "watch" || briefing) return;
     const keys = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // Held down, only winding goes on: the sky must not flash wet and dry.
+      const held = event.repeat;
       const on = event.target instanceof HTMLElement ? event.target.closest("button, a, input") : null;
-      if (event.code === "Space" && !on) runtime.togglePlay();
+      if (event.code === "Space" && !on) { if (!held) runtime.togglePlay(); }
       else if (event.code === "ArrowLeft") runtime.windBy(-1);
       else if (event.code === "ArrowRight") runtime.windBy(1);
-      else if (event.code === "KeyC") nextCamera(runtime);
-      else if (event.code === "KeyM") mute();
-      else if (event.code === "KeyH") setClean((value) => !value);
+      else if (event.code === "KeyC") { if (!held) nextCamera(runtime); }
+      else if (event.code === "KeyR") { if (!held) changeWeather(runtime); }
+      else if (event.code === "KeyM") { if (!held) mute(); }
+      else if (event.code === "KeyH") { if (!held) setClean((value) => !value); }
       else return;
       event.preventDefault();
     };
@@ -245,7 +251,7 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
         <div
           className={`absolute inset-0 transition-opacity duration-1000 ${ready ? "opacity-100" : "opacity-0"}`}
           role="img"
-          aria-label={`3D view of ${entry.circuitName} at night, with qualifying laps being replayed`}
+          aria-label={`3D view of ${entry.circuitName} ${HOUR[timeOfDay(runtime.conditions)]}${weatherWords(runtime.conditions, state.weather)}, with qualifying laps being replayed`}
         >
           <GhostCanvas
             runtime={runtime}

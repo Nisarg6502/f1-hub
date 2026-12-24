@@ -3,14 +3,15 @@
  * Records the clip on the home page's "Ghost laps" widget from the real thing.
  *
  *   cd frontend && npm run dev            # in another terminal
- *   node scripts/record-ghost-lap.mjs --url http://localhost:3000 --round 17
+ *   node scripts/record-ghost-lap.mjs --url http://localhost:3000
  *
  * Writes public/showcase/ghost-lap.mp4 and .jpg. It works the way
  * `record-showcase.mjs` does (headless Chrome with a real GPU, `MediaRecorder`
  * on the WebGL canvas, ffmpeg), so read that file for the reasons. It needs a
  * dev server because `window.__ghost` only exists there.
  *
- * --shots is a list of camera:start:seconds, start being lap time in seconds.
+ * --shots is a list of round/camera:start:seconds, start being lap time in
+ * seconds. The weather is always the lap's own, so rain means it rained.
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -26,10 +27,16 @@ const BASE = (args.url ?? "http://localhost:3000").replace(/\/$/, "");
 const PORT = Number(args.port ?? 9335);
 const FFMPEG = args.ffmpeg ?? "ffmpeg";
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "public", "showcase");
-const SHOTS = (args.shots ?? "tv:18:4,chase:30:4,tv:52:4").split(",").map((shot) => {
-  const [camera, at, seconds] = shot.split(":");
-  return { camera, at: Number(at), seconds: Number(seconds) };
+const SHOTS = (args.shots ?? "17/director:30:4,20/chase:24:4,6/director:56:4").split(",").map((shot) => {
+  const [round, camera, at, seconds] = shot.split(/[/:]/);
+  return { round, camera, at: Number(at), seconds: Number(seconds) };
 });
+/** Shots of one circuit in a row are filmed in one go. */
+const SCENES = SHOTS.reduce((scenes, shot) => {
+  if (scenes.at(-1)?.[0].round === shot.round) scenes.at(-1).push(shot);
+  else scenes.push([shot]);
+  return scenes;
+}, []);
 const total = SHOTS.reduce((sum, shot) => sum + shot.seconds, 0);
 
 const chromePath = [
@@ -90,49 +97,59 @@ try {
   await send("Page.enable");
   await send("Page.setBypassCSP", { enabled: true });
   await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1.5, mobile: false });
-  await send("Page.navigate", { url: `${BASE}/ghost/${args.season ?? 2026}/${args.round ?? 17}` });
-  for (let waited = 0; !(await evaluate("Boolean(window.__ghost && [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Watch the lap')))")); waited += 1) {
-    if (waited > 240) throw new Error("the 3D scene never loaded");
-    await sleep(500);
-  }
-  await sleep(1500);
-  await evaluate("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Watch the lap')).click()");
-  await evaluate("__ghost.set({ visible: __ghost.actors.slice(0, 6).map((a) => a.id) })");
-
-  const encoded = await evaluate(`(async () => {
-    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-    const shots = ${JSON.stringify(SHOTS)};
-    const cue = (shot) => { __ghost.set({ camera: shot.camera }); __ghost.seek(shot.at); };
-    cue(shots[0]);
-    await wait(700);
-    const recorder = new MediaRecorder(document.querySelector("canvas").captureStream(30), { mimeType: "video/webm;codecs=vp9", videoBitsPerSecond: 16_000_000 });
-    const chunks = [];
-    recorder.ondataavailable = (event) => event.data.size && chunks.push(event.data);
-    const stopped = new Promise((done) => { recorder.onstop = done; });
-    cue(shots[0]);
-    recorder.start(250);
-    for (const [i, shot] of shots.entries()) {
-      if (i) cue(shot);
-      await wait(shot.seconds * 1000);
+  const reels = [];
+  for (const shots of SCENES) {
+    await send("Page.navigate", { url: `${BASE}/ghost/${args.season ?? 2026}/${shots[0].round}` });
+    for (let waited = 0; !(await evaluate("Boolean(window.__ghost && [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Watch the lap')))")); waited += 1) {
+      if (waited > 240) throw new Error("the 3D scene never loaded");
+      await sleep(500);
     }
-    recorder.stop();
-    await stopped;
-    return new Promise((done) => {
-      const reader = new FileReader();
-      reader.onload = () => done(String(reader.result).split(",")[1]);
-      reader.readAsDataURL(new Blob(chunks));
-    });
-  })()`);
+    await sleep(1500);
+    await evaluate("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Watch the lap')).click()");
+    await evaluate("__ghost.set({ visible: __ghost.actors.slice(0, 6).map((a) => a.id) })");
 
-  const raw = join(profile, "capture.webm");
-  writeFileSync(raw, Buffer.from(encoded, "base64"));
+    const encoded = await evaluate(`(async () => {
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const shots = ${JSON.stringify(shots)};
+      const cue = (shot) => { __ghost.set({ camera: shot.camera }); __ghost.seek(shot.at); };
+      cue(shots[0]);
+      await wait(700);
+      const recorder = new MediaRecorder(document.querySelector("canvas").captureStream(30), { mimeType: "video/webm;codecs=vp9", videoBitsPerSecond: 16_000_000 });
+      const chunks = [];
+      recorder.ondataavailable = (event) => event.data.size && chunks.push(event.data);
+      const stopped = new Promise((done) => { recorder.onstop = done; });
+      cue(shots[0]);
+      recorder.start(250);
+      for (const [i, shot] of shots.entries()) {
+        if (i) cue(shot);
+        await wait(shot.seconds * 1000);
+      }
+      recorder.stop();
+      await stopped;
+      return new Promise((done) => {
+        const reader = new FileReader();
+        reader.onload = () => done(String(reader.result).split(",")[1]);
+        reader.readAsDataURL(new Blob(chunks));
+      });
+    })()`);
+
+    const raw = join(profile, `capture-${reels.length}.webm`);
+    writeFileSync(raw, Buffer.from(encoded, "base64"));
+    reels.push(raw);
+  }
   const ffmpeg = (...list) => {
     if (spawnSync(FFMPEG, ["-y", "-loglevel", "error", ...list], { stdio: "inherit" }).status !== 0) throw new Error("ffmpeg failed");
   };
-  const scale = "scale=1280:720:flags=lanczos";
-  ffmpeg("-i", raw, "-vf", `${scale},fps=30,fade=t=in:st=0:d=0.3,fade=t=out:st=${total - 0.4}:d=0.4`, "-t", String(total), "-an",
-    "-c:v", "libx264", "-preset", "slow", "-crf", args.crf ?? "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", join(OUT, "ghost-lap.mp4"));
-  ffmpeg("-ss", args.still ?? "1.5", "-i", raw, "-vf", scale, "-frames:v", "1", "-q:v", "4", join(OUT, "ghost-lap.jpg"));
+  const cut = SCENES.map((shots, i) => {
+    const seconds = shots.reduce((sum, shot) => sum + shot.seconds, 0);
+    return `[${i}:v]scale=1280:720:flags=lanczos,fps=30,setsar=1,trim=duration=${seconds},setpts=PTS-STARTPTS[s${i}]`;
+  });
+  const joined = `${cut.join(";")};${SCENES.map((_, i) => `[s${i}]`).join("")}concat=n=${SCENES.length}:v=1:a=0`;
+  const clip = join(OUT, "ghost-lap.mp4");
+  ffmpeg(...reels.flatMap((reel) => ["-i", reel]), "-filter_complex",
+    `${joined},fade=t=in:st=0:d=0.3,fade=t=out:st=${total - 0.4}:d=0.4[out]`, "-map", "[out]", "-an",
+    "-c:v", "libx264", "-preset", "slow", "-crf", args.crf ?? "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", clip);
+  ffmpeg("-ss", args.still ?? "1.5", "-i", clip, "-frames:v", "1", "-q:v", "4", join(OUT, "ghost-lap.jpg"));
   console.log(`wrote ${join(OUT, "ghost-lap.mp4")} and .jpg`);
 } finally {
   socket?.close();

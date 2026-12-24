@@ -2,6 +2,7 @@
 
     python scripts/build_ghost_laps.py --year 2026
     python scripts/build_ghost_laps.py --year 2026 --only 10,6 --report
+    python scripts/build_ghost_laps.py --year 2026 --conditions
 
 Reads our own qualifying classification and OpenF1's telemetry, and writes one
 file per round to `frontend/public/ghost/<year>/<round>.json`, plus the index
@@ -25,7 +26,7 @@ from scipy.ndimage import median_filter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ghostlap import align, fetch, motion, repair, road  # noqa: E402
+from ghostlap import align, conditions, fetch, motion, repair, road  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "frontend" / "public" / "ghost"
@@ -201,6 +202,17 @@ def lap_section(raw: motion.RawLap, m: motion.Motion, filled: list) -> dict:
     }
 
 
+def conditions_section(inputs: dict) -> dict | None:
+    """The light and weather when the pole lap began, or nothing if unrecorded."""
+    if not inputs["entries"]:
+        return None
+    pole = inputs["entries"][0]["lap"]
+    place = inputs["race"]["Circuit"]["Location"]
+    return conditions.for_session(
+        inputs["session"]["session_key"], pole, float(place["lat"]), float(place["long"])
+    )
+
+
 def bake_round(year: int, round_no: int) -> tuple[dict, dict]:
     """One round's payload and its report. Raises RoundRejected on bad data."""
     inputs = fetch.round_inputs(year, round_no)
@@ -321,6 +333,7 @@ def bake_round(year: int, round_no: int) -> tuple[dict, dict]:
         "roadSource": "surveyed" if source else "gps",
         "dt": motion.OUT_DT,
         "sectorLines": [round(float(v), 1) for v in lines] if lines is not None else None,
+        "conditions": conditions_section(inputs),
         "gearRatios": {str(g): round(r, 2) for g, r in ratios.items()},
         "track": track_section(source, laid, length, s0),
         "laps": [lap_section(r, m, filled.get(r.code, [])) for r, m in zip(raws, motions)],
@@ -394,18 +407,51 @@ def manifest_entry(payload: dict) -> dict:
     }
 
 
+def refresh_conditions(year: int, round_no: int, write: bool = True) -> dict | None:
+    """Rewrite only the conditions of a round that is already baked."""
+    path = OUT_DIR / str(year) / f"{round_no}.json"
+    old = json.loads(path.read_text(encoding="utf-8"))
+    found = conditions_section(fetch.round_inputs(year, round_no))
+    payload = {}
+    for key, value in old.items():
+        if key == "gearRatios":
+            payload["conditions"] = found
+        if key != "conditions":
+            payload[key] = value
+    if write:
+        text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    return found
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--year", type=int, default=2026)
     parser.add_argument("--only", help="comma-separated round numbers")
     parser.add_argument("--report", action="store_true", help="print the checks per round")
     parser.add_argument("--no-write", action="store_true")
+    parser.add_argument(
+        "--conditions", action="store_true", help="only refresh the light and weather of baked rounds"
+    )
     args = parser.parse_args()
 
     if args.only:
         rounds = [int(r) for r in args.only.split(",")]
     else:
         rounds = [int(r["round"]) for r in fetch.season_races(args.year)]
+
+    if args.conditions:
+        missed = 0
+        for round_no in rounds:
+            try:
+                found = refresh_conditions(args.year, round_no, write=not args.no_write)
+            except (RoundRejected, fetch.FetchError, FileNotFoundError) as error:
+                missed += 1
+                print(f"R{round_no:02d} REJECTED {error}")
+                continue
+            sun = found["sun"]["elevation"] if found else None
+            print(f"R{round_no:02d} sun {sun} wet {found and found['wet']} {found and found['compound']}", flush=True)
+        return 1 if missed else 0
 
     existing = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.exists() else {}
     seasons = existing.get("seasons", {})

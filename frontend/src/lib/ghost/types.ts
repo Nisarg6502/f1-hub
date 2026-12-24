@@ -7,6 +7,7 @@
  */
 
 import type { TrackTerrain } from "@/lib/circuit-geometry";
+import type { GhostConditions } from "./conditions";
 
 export interface GhostTrack {
   id: string;
@@ -81,6 +82,8 @@ export interface GhostPayload {
   roadSource: "surveyed" | "gps";
   dt: number;
   sectorLines: [number, number] | null;
+  /** The light and the weather when the pole lap began. */
+  conditions?: GhostConditions;
   /** rpm per km/h, by gear. */
   gearRatios: Record<string, number>;
   track: GhostTrack;

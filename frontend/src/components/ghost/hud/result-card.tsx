@@ -5,6 +5,7 @@ import { Check, Eye, RotateCcw, Send } from "lucide-react";
 
 import { track } from "@/lib/analytics";
 import { loadInitials, saveInitials } from "@/lib/ghost/bests";
+import { forShow } from "@/lib/ghost/conditions";
 import { formatGap, formatLap } from "@/lib/ghost/lap";
 import { ordinal } from "@/lib/ghost/result";
 import { cleanInitials, DEFAULT_INITIALS, encodeGhost } from "@/lib/ghost/share";
@@ -39,6 +40,7 @@ function verdict(result: DriveResult): string {
 
 export function ResultCard({ runtime, result, onAgain }: { runtime: GhostRuntime; result: DriveResult; onAgain: () => void }) {
   const state = useGhost(runtime);
+  const pretend = forShow(state.weather);
   const { payload } = runtime;
   const [initials, setInitials] = useState(() => loadInitials() ?? "");
   const [sent, setSent] = useState<"shared" | "copied" | null>(null);
@@ -139,6 +141,7 @@ export function ResultCard({ runtime, result, onAgain }: { runtime: GhostRuntime
             : "Your first lap here, so it is your best."
           : `Your best here is ${formatLap(state.best!.seconds)}.`}
         {result.assisted ? " Driven with help switched on." : " No help switched on."}
+        {pretend && ` ${pretend}: the grip was the same.`}
         {result.limits > 0 && ` You ran off the road ${result.limits === 1 ? "once" : `${result.limits} times`}; a steward would have had that lap.`}
       </p>
 
