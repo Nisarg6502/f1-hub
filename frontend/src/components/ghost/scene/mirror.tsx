@@ -70,10 +70,10 @@ export function Mirror({ runtime, uniforms, size, on }: {
     const flip = (v: Vector3) => v.addScaledVector(k.normal, -2 * v.dot(k.normal));
     const { camera } = k;
     const eye = flip(k.eye.clone().sub(k.point)).add(k.point);
-    const forward = flip(main.getWorldDirection(k.aim));
+    const ahead = flip(main.getWorldDirection(k.aim)).add(eye);
     const up = flip(k.up.setFromMatrixColumn(main.matrixWorld, 1));
     camera.position.copy(eye);
-    k.turn.lookAt(eye, k.aim.copy(eye).add(forward), up);
+    k.turn.lookAt(eye, ahead, up);
     camera.quaternion.setFromRotationMatrix(k.turn);
     camera.updateMatrix();
     camera.updateMatrixWorld(true);
