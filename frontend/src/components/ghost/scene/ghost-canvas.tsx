@@ -5,7 +5,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { PerformanceMonitor } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { EffectComposer as Composer } from "postprocessing";
-import { Source, WebGLRenderTarget, type Camera, type DepthTexture, type Scene } from "three";
+import { Source, WebGLRenderTarget, type Camera, type DepthTexture, type Material, type Scene } from "three";
 
 import type { TrackSceneryPayload } from "@/lib/track-scenery";
 import type { GhostRuntime } from "../runtime";
@@ -60,33 +60,45 @@ function Shown({ onReady }: { onReady: () => void }) {
   return null;
 }
 
+/** Draw anyway after this long: a slow first frame is better than none. */
+const PATIENCE_MS = 8000;
+
 /**
  * Build every shader before the curtain goes up, not on the first corner.
  *
  * The browser compiles them on other threads if nothing is drawn meanwhile. The
  * first draw would sit and wait for all of them, with the page frozen.
+ *
+ * Not three's own compileAsync: that never settles if a material is thrown away
+ * while it waits, and then there would never be a picture.
  */
 function Warm({ composer, onReady }: { composer: RefObject<Composer | null>; onReady: () => void }) {
   const { gl, scene, camera } = useThree();
   useEffect(() => {
-    let gone = false;
+    let timer = 0;
     // The scene is only ever drawn into a buffer, and shaders differ for that.
     const buffer = new WebGLRenderTarget(4, 4);
     const before = gl.getRenderTarget();
     gl.setRenderTarget(buffer);
-    const compiled = gl.compileAsync(scene, camera);
+    const waiting = new Set<Material>(gl.compile(scene, camera));
     for (const pass of (composer.current?.passes ?? []) as unknown as { scene: Scene | null; camera: Camera; renderToScreen: boolean }[]) {
       gl.setRenderTarget(pass.renderToScreen ? null : buffer);
-      if (pass.scene) gl.compile(pass.scene, pass.camera);
+      if (pass.scene) gl.compile(pass.scene, pass.camera).forEach((material) => waiting.add(material));
     }
     gl.setRenderTarget(before);
-    const done = () => {
-      buffer.dispose();
-      if (!gone) onReady();
+    const started = performance.now();
+    const look = () => {
+      for (const material of waiting) {
+        const { currentProgram } = gl.properties.get(material) as { currentProgram?: { isReady(): boolean } };
+        if (!currentProgram || currentProgram.isReady()) waiting.delete(material);
+      }
+      if (waiting.size === 0 || performance.now() - started > PATIENCE_MS) onReady();
+      else timer = window.setTimeout(look, 20);
     };
-    compiled.then(done, done);
+    look();
     return () => {
-      gone = true;
+      window.clearTimeout(timer);
+      buffer.dispose();
     };
   }, [gl, scene, camera, composer, onReady]);
   return null;
@@ -107,9 +119,14 @@ export default function GhostCanvas({
 }) {
   const [world, setWorld] = useState<WorldData | null>(null);
   const [warm, setWarm] = useState(false);
+  const [shown, setShown] = useState(false);
   const [strain, setStrain] = useState(0);
   const ready = useCallback((built: WorldData) => setWorld(built), []);
   const warmed = useCallback(() => setWarm(true), []);
+  const show = useCallback(() => {
+    setShown(true);
+    onReady();
+  }, [onReady]);
   const state = useSyncExternalStore(runtime.subscribe, runtime.get, runtime.get);
   const ids = Array.from(new Set([state.hero, ...state.visible]));
   const composer = useRef<Composer>(null);
@@ -138,10 +155,8 @@ export default function GhostCanvas({
       onCreated={({ gl }) => gl.setClearColor("#0a0908")}
       style={{ touchAction: "none" }}
     >
-      <PerformanceMonitor
-        onDecline={() => setStrain((value) => Math.min(3, value + 1))}
-        flipflops={4}
-      />
+      {/* Loading is slow on any machine, and says nothing about how it will run. */}
+      {shown && <PerformanceMonitor onDecline={() => setStrain((value) => Math.min(3, value + 1))} flipflops={4} />}
       {!warm && <Hold />}
       <Clock runtime={runtime} />
       <World runtime={runtime} scenery={scenery} quality={wanted} onReady={ready} />
@@ -153,7 +168,7 @@ export default function GhostCanvas({
           <Spray runtime={runtime} air={world.air} quality={high && strain < 2 ? "high" : "low"} />
           <Rain runtime={runtime} air={world.air} count={high ? 5200 : 1500} still={reducedMotion} />
           <Mirror runtime={runtime} uniforms={world.uniforms} size={strain === 0 ? 0.5 : 0.36} on={warm && high && strain < 3} />
-          {warm ? <Shown onReady={onReady} /> : <Warm composer={composer} onReady={warmed} />}
+          {warm ? <Shown onReady={show} /> : <Warm composer={composer} onReady={warmed} />}
           <OwnDepths composer={composer} />
           <EffectComposer ref={composer} enabled={warm} multisampling={strain < (high ? 2 : 1) ? 4 : 0}>
             <Shutter runtime={runtime} taps={high ? (strain < 2 ? 14 : 9) : 6} still={reducedMotion} />

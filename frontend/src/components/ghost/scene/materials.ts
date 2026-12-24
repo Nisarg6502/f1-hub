@@ -9,6 +9,7 @@
 import { Color, DoubleSide, MeshDepthMaterial, MeshStandardMaterial, RGBADepthPacking, Vector2, type IUniform, type Matrix4, type Texture } from "three";
 
 import { dress, type AirUniforms } from "./air";
+import { STAND_DEPTH, STAND_HEIGHT } from "./build";
 import { BOARD_COLUMNS, BOARD_ROWS, CROWD_ROWS, CROWD_SEATS, TREE_CELLS } from "./textures";
 
 export type RoadPaint = "none" | "pedals" | "speed" | "guide";
@@ -684,6 +685,38 @@ export function plainMaterial(uniforms: WorldUniforms, colour: string, roughness
     head: GRIT,
     colour: "diffuseColor.rgb *= 0.8 + 0.4 * texture2D(uGrit, (vWorld.xz + vWorld.y) / 5.3).g;",
     rough: "roughnessFactor *= mix(1.0, 0.5, uWet);",
+    out: DIM,
+  });
+}
+
+/**
+ * What a grandstand is made of. Dark in under the seats, stained where the rain
+ * runs down it, and clad in ribbed sheet along the top of its back.
+ */
+export function standMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
+  return dress(new MeshStandardMaterial({ color: "#8d8b86", roughness: 0.85, side: DoubleSide }), uniforms, {
+    key: "stand",
+    vertexHead: "varying vec3 vPart; varying vec3 vFacing;",
+    vertexMain: "vPart = position; vFacing = normal;",
+    head: `${GRIT}\nvarying vec3 vPart; varying vec3 vFacing;`,
+    colour: /* glsl */ `
+      {
+        float runs = texture2D(uGrit, vec2((vPart.x + vPart.z) / 7.0, vPart.y / 60.0) + vWorld.xz * 0.0003).g;
+        diffuseColor.rgb *= 0.74 + 0.5 * texture2D(uGrit, (vWorld.xz + vWorld.y) / 5.3).g * mix(1.0, runs * 1.5, 0.6);
+        float clad = step(${(STAND_HEIGHT - 4.05).toFixed(2)}, vPart.y) * step(vPart.z, ${(0.72 - STAND_DEPTH).toFixed(2)}) * step(0.5, abs(vFacing.z)) * step(vPart.y, ${(STAND_HEIGHT - 0.38).toFixed(2)});
+        float seen = 1.0 - smoothstep(0.1, 0.35, fwidth(vPart.x));
+        float rib = 0.5 + 0.5 * sin(vPart.x * 18.0);
+        float sheet = gHash(vec2(floor(vPart.x / 1.9), 3.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.325, 0.34) * (0.86 + 0.2 * sheet) * mix(1.0, 0.72 + 0.4 * rib, seen) * (0.8 + 0.4 * runs), clad);
+      }`,
+    rough: "roughnessFactor *= mix(1.0, 0.5, uWet);",
+    shade: /* glsl */ `
+      {
+        float seat = vPart.z > -7.9 ? 1.2 - (vPart.z + 0.5) * 0.61 : 8.6 - (vPart.z + 7.6) * 0.756;
+        float under = smoothstep(0.0, 1.2, seat - vPart.y) * smoothstep(0.0, 5.0, vPart.z + ${(STAND_DEPTH - 0.6).toFixed(1)});
+        reflectedLight.indirectDiffuse *= 1.0 - 0.78 * under;
+        reflectedLight.indirectSpecular *= 1.0 - 0.9 * under;
+      }`,
     out: DIM,
   });
 }

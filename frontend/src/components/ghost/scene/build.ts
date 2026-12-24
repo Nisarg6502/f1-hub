@@ -220,11 +220,26 @@ export class Ground {
         this.heights[k] = h;
         wild[k] = eased;
         positions[k * 3] = x;
-        positions[k * 3 + 1] = h;
         positions[k * 3 + 2] = z;
-        low = Math.min(low, h);
-        high = Math.max(high, h);
       }
+    }
+    // Halfway between two roads at different heights, the nearest one changes and
+    // the ground would jump. Let everything between them settle into a slope.
+    for (let pass = 0; pass < 36; pass += 1) {
+      for (let j = 1; j < this.nz - 1; j += 1) {
+        for (let i = 1; i < this.nx - 1; i += 1) {
+          const k = j * this.nx + i;
+          if (wild[k] <= 0 || wild[k] >= 1) continue;
+          const around = (this.heights[k - 1] + this.heights[k + 1] + this.heights[k - this.nx] + this.heights[k + this.nx]) / 4;
+          this.heights[k] += (around - this.heights[k]) * 0.9;
+        }
+      }
+    }
+    for (let k = 0; k < this.heights.length; k += 1) {
+      const h = this.heights[k];
+      positions[k * 3 + 1] = h;
+      low = Math.min(low, h);
+      high = Math.max(high, h);
     }
     this.low = low;
     this.high = high;

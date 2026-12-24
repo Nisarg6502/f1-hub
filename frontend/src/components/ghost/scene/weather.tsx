@@ -112,7 +112,7 @@ export function Spray({ runtime, air, quality }: { runtime: GhostRuntime; air: A
           vAlpha = aState.y * smoothstep(room * 0.35, room, far);
           float towards = max(dot(normalize(at - cameraPosition), uSunDir), 0.0);
           vec3 light = mix(uHorizon, uZenith, 0.45) * 0.80 + uBounce * 0.2;
-          light += uSunLight * (0.075 + 0.30 * gPow(towards, 6.0));
+          light += uSunLight * (0.075 + 0.30 * gPow(towards, 6.0)) * (1.0 - 0.8 * uCloud);
           light += lampScatter(at) * 0.075;
           vLight = light + vec3(1.0, 0.055, 0.035) * aState.z;
           gl_Position = projectionMatrix * mv;
@@ -254,21 +254,29 @@ export function Rain({ runtime, air, count, still }: { runtime: GhostRuntime; ai
         void main() {
           vec3 size = vec3(34.0, 18.0, 34.0);
           vec3 fall = vec3(1.6, -9.5 - 2.0 * aSeed.w, 0.9);
-          vec3 local = mod(aSeed.xyz * size + fall * uClock - uCam, size) - size * 0.5;
-          vec3 at = uCam + local;
+          // A long lens looks past the rain around the camera, at the rain further on.
+          float zoom = clamp(projectionMatrix[1][1] / 1.9, 1.0, 6.0);
+          vec3 ahead = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+          vec3 middle = uCam + ahead * 15.0 * (zoom - 1.0);
+          vec3 local = mod(aSeed.xyz * size + fall * uClock - middle, size) - size * 0.5;
+          vec3 at = middle + local;
           // A drop is a streak because the shutter is open while it falls past.
-          vec3 streak = (fall - uMove) * 0.0125;
+          vec3 streak = (fall - uMove) * 0.018;
           vec3 a = (viewMatrix * vec4(at, 1.0)).xyz;
           vec3 b = (viewMatrix * vec4(at + streak, 1.0)).xyz;
-          vec2 along = normalize(b.xy / min(b.z, -0.1) - a.xy / min(a.z, -0.1) + vec2(1e-5, 0.0));
+          // On screen, from a to b. The other way round, every card shows its back
+          // and is never drawn. (Ahead of the camera is negative z.)
+          vec2 along = normalize(a.xy / min(a.z, -0.1) - b.xy / min(b.z, -0.1) + vec2(1e-5, 0.0));
           vec3 mv = mix(a, b, position.x + 0.5);
           float far = -mv.z;
-          float wide = max(0.0035, far * 0.0011);
+          float wide = max(0.004, far * 0.0011 / zoom);
           mv.xy += vec2(-along.y, along.x) * position.y * wide * 2.0;
           float d = length(local);
-          vAlpha = uRain * smoothstep(17.0, 9.0, d) * smoothstep(0.5, 1.8, far) * (0.0035 / wide) * (0.35 + 0.65 * aSeed.w);
+          vAlpha = uRain * smoothstep(17.0, 9.0, d) * smoothstep(0.5, 1.8, far) * (0.004 / wide) * (0.35 + 0.65 * aSeed.w) * (1.0 + 1.1 * uDay);
+          // Through a long lens the nearest drops would be bars across the picture.
+          vAlpha *= 1.0 - smoothstep(0.0045, 0.010, wide * projectionMatrix[1][1] / far);
           vCorner = position.xy * 2.0;
-          vec3 light = mix(uHorizon, uZenith, 0.3) * 1.35 + uSunLight * 0.1 + lampScatter(at) * 0.16;
+          vec3 light = mix(uHorizon, uZenith, 0.3) * (1.35 + 0.55 * uDay) + uSunLight * 0.1 + lampScatter(at) * 0.16;
           vLight = light;
           gl_Position = projectionMatrix * vec4(mv, 1.0);
           if (a.z > -0.3 || b.z > -0.3) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

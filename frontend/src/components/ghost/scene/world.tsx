@@ -61,6 +61,7 @@ import {
   kerbMaterial,
   lampMaterial,
   plainMaterial,
+  standMaterial,
   roadMaterial,
   setPaint,
   signMaterial,
@@ -168,7 +169,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, scenery: TrackScen
     fence: fenceMaterial(uniforms),
     slab: plainMaterial(uniforms, "#6a6762", 0.92),
     steel: plainMaterial(uniforms, "#5c6167", 0.5, 0.5),
-    concrete: plainMaterial(uniforms, "#8d8b86", 0.85),
+    stand: standMaterial(uniforms),
     white: plainMaterial(uniforms, "#c9c9c6", 0.55),
     glass: plainMaterial(uniforms, "#0d1114", 0.06, 0.4),
     roof: plainMaterial(uniforms, "#5d5a55", 0.95),
@@ -203,7 +204,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, scenery: TrackScen
     stand.people.setAttribute("aS", new InstancedBufferAttribute(new Float32Array(seated.map((s) => s.s)), 1));
     meshes.push(
       placed(instanced(stand.people, materials.crowd, at), { catch: true, mirror: true }),
-      placed(instanced(stand.frame, materials.concrete, at), { cast: true, catch: true, mirror: true }),
+      placed(instanced(stand.frame, materials.stand, at), { cast: true, catch: true, mirror: true }),
       placed(instanced(stand.lights, materials.standLight, at), { mirror: true }),
     );
   }
@@ -212,6 +213,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, scenery: TrackScen
     const pit = pitGeometry();
     meshes.push(
       placed(instanced(pit.pale, materials.white, garages), { cast: true, catch: true, mirror: true }),
+      placed(instanced(pit.base, materials.slab, garages), { catch: true }),
       placed(instanced(pit.glass, materials.glass, garages), { mirror: true }),
       placed(instanced(pit.lights, materials.standLight, garages), { mirror: true }),
     );
