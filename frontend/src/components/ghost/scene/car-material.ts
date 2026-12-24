@@ -93,31 +93,42 @@ export function carMaterial(
       float above(float d) { float px = max(fwidth(d), 1e-5); return smoothstep(-px, px, d); }
 
       /** Which part of the livery sheet covers a painted point. */
-      vec3 gLivery(vec3 p, vec3 n, float ax, bool trim) {
-        if (p.z > 1.95 && (p.y < 0.14 || ax > 0.2)) {
-          return ax > 0.72 && abs(n.x) > 0.6 ? liverySide(p, n.x) : liveryWing(p);
-        }
-        if (p.z < -1.78 && p.y > 0.42) {
-          if (ax > 0.495) return liverySide(p, abs(n.x) > 0.5 ? n.x : p.x);
-          return p.z < -2.17 ? liveryFlap(p, (p.y - 0.865) / 0.15, step(0.0, n.z)) : liverySwatch(0.0);
-        }
-        // The halo is a thin thing: whichever way it faces, it is one colour.
-        if (trim) return p.y > 0.98 ? uAccent2 : ax > 0.45 ? liverySwatch(1.0) : liverySide(p, p.x);
+      vec3 gFlank(vec3 p, vec3 n, float ax) {
         bool board = p.z > 0.44 && p.z < 1.1 && p.y < 0.447;
-        if (board && ax > 0.66) return liverySide(p, n.x);
-        vec3 col = liveryBlocks(p);
-        float flank = smoothstep(0.34, 0.44, abs(n.x));
-        // The tub behind a sidepod's mouth would repeat what is written on the pod.
-        if (ax < 0.47 && p.y < 0.6 && p.z < 0.6 && p.z > -0.2) flank = 0.0;
-        if (flank > 0.0 && !board && p.z < 1.95) col = mix(col, liverySide(p, n.x), flank);
-        if (flank < 1.0 && n.y > 0.0) {
-          vec4 top = liveryTop(p);
-          col = mix(col, top.rgb, top.a * (1.0 - flank));
+        vec3 col;
+        if (board && ax > 0.66) {
+          col = liverySide(p, n.x);
+        } else {
+          col = liveryBlocks(p);
+          float flank = smoothstep(0.34, 0.44, abs(n.x));
+          // The tub behind a sidepod's mouth would repeat what is written on the pod.
+          if (ax < 0.47 && p.y < 0.6 && p.z < 0.6 && p.z > -0.2) flank = 0.0;
+          if (flank > 0.0 && !board && p.z < 1.95) col = mix(col, liverySide(p, n.x), flank);
+          if (flank < 1.0 && n.y > 0.0) {
+            vec4 top = liveryTop(p);
+            col = mix(col, top.rgb, top.a * (1.0 - flank));
+          }
+          // Where the panels meet.
+          float joins = max(seam(p.z - 0.98, 0.004), seam(p.z - 2.02, 0.004));
+          joins = max(joins, seam(p.z + 0.30 + p.y * 0.4, 0.004) * step(p.z, 0.4));
+          col *= 1.0 - 0.6 * joins;
         }
-        // Where the panels meet.
-        float joins = max(seam(p.z - 0.98, 0.004), seam(p.z - 2.02, 0.004));
-        joins = max(joins, seam(p.z + 0.30 + p.y * 0.4, 0.004) * step(p.z, 0.4));
-        return col * (1.0 - 0.6 * joins);
+        return col;
+      }
+      vec3 gLivery(vec3 p, vec3 n, float ax, bool trim) {
+        vec3 col;
+        if (p.z > 1.95 && (p.y < 0.14 || ax > 0.2)) {
+          col = ax > 0.72 && abs(n.x) > 0.6 ? liverySide(p, n.x) : liveryWing(p);
+        } else if (p.z < -1.78 && p.y > 0.42) {
+          col = ax > 0.495 ? liverySide(p, abs(n.x) > 0.5 ? n.x : p.x)
+            : p.z < -2.17 ? liveryFlap(p, (p.y - 0.865) / 0.15, step(0.0, n.z)) : liverySwatch(0.0);
+        } else if (trim) {
+          // The halo is a thin thing: whichever way it faces, it is one colour.
+          col = p.y > 0.98 ? uAccent2 : ax > 0.45 ? liverySwatch(1.0) : liverySide(p, p.x);
+        } else {
+          col = gFlank(p, n, ax);
+        }
+        return col;
       }`,
     colour: /* glsl */ `
       {
