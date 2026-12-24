@@ -30,7 +30,7 @@ import {
 import { LapRecorder, slotOnGrid, type GridResult } from "@/lib/ghost/result";
 import { emptyPose, Road, type RoadPose } from "@/lib/ghost/road";
 import type { GhostLap, GhostPayload } from "@/lib/ghost/types";
-import { SWING, wingAt, wingMoves, WingSwitch, zoneAt, zonesFor } from "@/lib/ghost/wings";
+import { RACER, SWING, VISITOR, wingAt, wingMoves, WingSwitch, zoneAt, zonesFor } from "@/lib/ghost/wings";
 import type { RoadPaint } from "./scene/materials";
 
 /** How many of the five reds are on, `t` seconds before (negative) the line. */
@@ -234,7 +234,7 @@ export class GhostRuntime {
   private readonly zones: readonly [number, number][];
   private readonly wings = new WeakMap<LapPlayer, ReturnType<typeof wingMoves>>();
   /** The driven car's own switch. */
-  private flaps = new WingSwitch();
+  private flaps = new WingSwitch(VISITOR);
   /** The camera to go back to after the film. */
   private unfilmed: CameraId = "director";
   private readonly drawn = new Set<(canvas: HTMLCanvasElement) => void>();
@@ -549,7 +549,7 @@ export class GhostRuntime {
     this.wrongWay = 0;
     this.trailCount = 0;
     this.leftover = 0;
-    this.flaps = new WingSwitch();
+    this.flaps = new WingSwitch(VISITOR);
     this.stopWinding();
     this.t = -COUNTDOWN;
     this.startProgress = 0;
@@ -820,10 +820,11 @@ export class GhostRuntime {
   }
 
   /** When a car's wings moved, worked out once for each lap. */
-  private wingsOf(player: LapPlayer) {
+  private wingsOf({ id, player }: Actor) {
     let known = this.wings.get(player);
     if (!known) {
-      known = wingMoves(player, this.zones, -RUN_IN - 1, player.seconds + AFTER);
+      const foot = id === "YOU" || id === GUEST_ID ? VISITOR : RACER;
+      known = wingMoves(player, this.zones, -RUN_IN - 1, player.seconds + AFTER, foot);
       this.wings.set(player, known);
     }
     return known;
@@ -853,7 +854,7 @@ export class GhostRuntime {
     const bend = this.road.curvatureAt(sample.s + 2);
     this.write(frame, here, fx, fy, fz, bend, speed, accel);
     frame.rolled = sample.s;
-    frame.front = this.zones.length ? wingAt(this.wingsOf(player), t) : 0;
+    frame.front = this.zones.length ? wingAt(this.wingsOf(actor), t) : 0;
     frame.rear = this.payload.wings?.slippery ? 0 : frame.front;
   }
 
@@ -892,7 +893,7 @@ export class GhostRuntime {
     // Paused, the wings stay where they are, and standing still is not
     // somewhere the car has been.
     if (!this.state.playing) return;
-    this.flaps.step(zoneAt(this.zones, sample.s, this.road.length), sample.throttle, car.brake > 0.02);
+    this.flaps.step(zoneAt(this.zones, sample.s, this.road.length), sample.throttle, sample.braking);
     const swing = dt / SWING;
     frame.front = Math.max(0, Math.min(1, frame.front + (this.flaps.open ? swing : -swing)));
     frame.rear = this.payload.wings?.slippery ? 0 : frame.front;

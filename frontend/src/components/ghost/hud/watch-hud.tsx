@@ -84,9 +84,8 @@ export function WatchHud({
         <div className="min-w-0 flex-1">
           <h1 className="truncate font-headline text-lg font-bold leading-tight text-warm-100 sm:text-2xl">{payload.raceName}</h1>
           <p className="truncate text-[13px] text-warm-200">
-            {pretend
-              ? `${pretend}, times are real`
-              : `${payload.season} qualifying, every lap at once`}
+            {pretend ?? `${payload.season} qualifying`}
+            <span className="max-sm:hidden">{pretend ? ", times are real" : ", every lap at once"}</span>
           </p>
         </div>
         <RoundButton label={muted ? "Turn sound on" : "Turn sound off"} active={!muted} onClick={onMute}>

@@ -26,8 +26,21 @@ export interface WingZones {
 
 /** Seconds from up to flat, or back. The rules allow 0.4. */
 export const SWING = 0.3;
-const FLAT_OUT = 95;
-const LIFTED = 88;
+
+/** Throttle, in percent, that counts as flat out, and below which it is a lift. */
+export interface Foot {
+  flat: number;
+  lifted: number;
+  /** After a lift the wings stay up until the next zone. */
+  once: boolean;
+}
+export const RACER: Foot = { flat: 95, lifted: 88, once: true };
+/**
+ * Whoever drives here has a key or a thumb, and a braking aid that holds the
+ * car to a safe speed by dabbing at the pedals. Neither is a lift, and one dab
+ * too hard should not cost them the rest of the straight.
+ */
+export const VISITOR: Foot = { flat: 80, lifted: 55, once: false };
 
 /** Which zone a place on the road is in, or -1. */
 export function zoneAt(zones: readonly [number, number][], s: number, length: number): number {
@@ -38,10 +51,12 @@ export function zoneAt(zones: readonly [number, number][], s: number, length: nu
 export const zonesFor = (wings: WingZones | null | undefined): readonly [number, number][] =>
   !wings ? [] : wings.slippery ? wings.low : wings.normal;
 
-/** The driver's side of it: one press per zone, ended by the first lift. */
+/** The driver's side of it: flat out in a zone opens them, a lift ends it. */
 export class WingSwitch {
   open = false;
   private spent = -1;
+
+  constructor(private readonly foot: Foot = RACER) {}
 
   /** Returns true when the flaps change their mind. */
   step(zone: number, throttle: number, braking: boolean): boolean {
@@ -50,11 +65,11 @@ export class WingSwitch {
       this.open = false;
       this.spent = -1;
     } else if (this.open) {
-      if (braking || throttle < LIFTED) {
+      if (braking || throttle < this.foot.lifted) {
         this.open = false;
-        this.spent = zone;
+        if (this.foot.once) this.spent = zone;
       }
-    } else if (zone !== this.spent && !braking && throttle >= FLAT_OUT) this.open = true;
+    } else if (zone !== this.spent && !braking && throttle >= this.foot.flat) this.open = true;
     return was !== this.open;
   }
 }
@@ -67,9 +82,9 @@ export interface WingMove {
 
 /** Every time the wings move on a lap, from a run-up before it to a roll-out after. */
 export function wingMoves(
-  player: LapPlayer, zones: readonly [number, number][], from: number, to: number,
+  player: LapPlayer, zones: readonly [number, number][], from: number, to: number, foot = RACER,
 ): { open: boolean; moves: WingMove[] } {
-  const wing = new WingSwitch();
+  const wing = new WingSwitch(foot);
   const step = 0.04;
   const look = (t: number) => {
     const { throttle, braking } = player.pedalsAt(t);
