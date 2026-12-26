@@ -23,7 +23,10 @@ describe("the liveries", () => {
     for (const { team, number, code } of laps) {
       const own = kitFor(team)?.drivers[number];
       expect(own?.patches.length, `${code} in the ${team}`).toBeGreaterThan(0);
-      expect(own?.helmet, code).toHaveLength(2);
+      // A pattern the car shader knows, and three colours for it.
+      expect(own?.helmet, code).toHaveLength(4);
+      expect(["stripes", "squiggle", "swirl", "plain", "cap", "shards", "lion"], code).toContain(own!.helmet[0]);
+      own!.helmet.slice(1).forEach((colour) => expect(colour, code).toMatch(/^#[0-9a-f]{6}$/));
     }
   });
 

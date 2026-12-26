@@ -97,8 +97,8 @@ const COMPOUNDS: Record<string, string> = {
   SOFT: "#e3242b", MEDIUM: "#f2c400", HARD: "#e9e9e6", INTERMEDIATE: "#2fa84f", WET: "#2f74d0",
 };
 
-const SUNNY: Grade = { gain: [1.03, 1.015, 1.0], lift: [-0.040, -0.038, -0.030], gamma: [1.10, 1.09, 1.07], saturation: 1.16, green: 0.72 };
-const GOLDEN: Grade = { gain: [1.09, 1.0, 0.885], lift: [-0.032, -0.036, -0.022], gamma: [1.02, 1.06, 1.12], saturation: 1.14, green: 0.78 };
+const SUNNY: Grade = { gain: [1.03, 1.015, 1.0], lift: [-0.026, -0.025, -0.018], gamma: [1.08, 1.075, 1.055], saturation: 1.16, green: 0.72 };
+const GOLDEN: Grade = { gain: [1.09, 1.0, 0.885], lift: [-0.020, -0.023, -0.012], gamma: [1.02, 1.055, 1.11], saturation: 1.14, green: 0.78 };
 const SOAKED: Grade = { gain: [0.975, 1.0, 1.03], lift: [-0.010, -0.004, 0.006], gamma: [1.05, 1.02, 0.985], saturation: 0.9, green: 0.66 };
 const NIGHT: Grade = { gain: [1.03, 1.0, 1.01], lift: [-0.016, -0.011, 0.002], gamma: [1.06, 1.03, 0.975], saturation: 1.08, green: 0.8 };
 
@@ -180,7 +180,7 @@ export function lookFor(conditions: GhostConditions, choice: WeatherChoice, clou
     zenith, horizon, glow,
     bounce: scale(mix(horizon, zenith, 0.5), 0.34 + 0.3 * day * (1 - grey)),
     haze: rain ? (day > 0.5 ? 0.0024 : 0.0038) : wet ? 0.0013 : 0.00026 + 0.0003 * low * day,
-    exposure: day > 0.02 ? (grey > 0.5 ? 1.1 + 0.5 * (1 - dull) : 0.72 + 0.2 * low) : 1,
+    exposure: day > 0.02 ? (grey > 0.5 ? 1.1 + 0.5 * (1 - dull) : 0.65 + 0.2 * low) : 1,
     grade: blend(blend(blend(SUNNY, GOLDEN, 1 - smooth(8, 24, elevation)), NIGHT, 1 - day), SOAKED, wet ? 0.85 : 0),
     compound: COMPOUNDS[
       choice === "real" ? (conditions.compound ?? "SOFT") : wet ? "INTERMEDIATE" : "SOFT"

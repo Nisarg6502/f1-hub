@@ -20,6 +20,9 @@ export interface CarUniforms {
   uAccent2: IUniform<Color>;
   uHelmet: IUniform<Color>;
   uHelmet2: IUniform<Color>;
+  uHelmet3: IUniform<Color>;
+  /** Which pattern it has: a place in `HELMETS`. */
+  uPattern: IUniform<number>;
   uCompound: IUniform<Color>;
   uSheet: IUniform<Texture>;
   uBrake: IUniform<number>;
@@ -30,11 +33,16 @@ export interface CarUniforms {
   /** km/h. */
   /** How far the water on the paint has been blown back. */
   uRun: IUniform<number>;
+  /** 1 if what the watched car sees is what this one sees too. */
+  uSame: IUniform<number>;
   /** 1 in a tunnel, how far round the lap that is, and which way is sideways. */
   uUnder: IUniform<number>;
   uAlong: IUniform<number>;
   uAcross: IUniform<Vector3>;
 }
+
+/** Patterns a helmet can have, by the names the livery script uses. */
+const HELMETS = ["stripes", "squiggle", "swirl", "plain", "cap", "shards", "lion"];
 
 const is = (part: number) => `(abs(vPart - ${part}.0) < 0.5)`;
 
@@ -45,14 +53,17 @@ export function carMaterial(
   const uniforms: CarUniforms = {
     uSatin: { value: options.satin },
     uAccent2: { value: new Color(options.accent) },
-    uHelmet: { value: new Color(options.helmet[0]) },
-    uHelmet2: { value: new Color(options.helmet[1]) },
+    uHelmet: { value: new Color(options.helmet[1]) },
+    uHelmet2: { value: new Color(options.helmet[2]) },
+    uHelmet3: { value: new Color(options.helmet[3]) },
+    uPattern: { value: Math.max(0, HELMETS.indexOf(options.helmet[0])) },
     uCompound: { value: new Color("#e3242b") },
     uSheet: { value: options.sheet },
     uBrake: { value: 0 },
     uBeacon: { value: 0 },
     uSpin: { value: 0 },
     uRun: { value: 0 },
+    uSame: { value: 1 },
     uUnder: { value: 0 },
     uAlong: { value: 0 },
     uAcross: { value: new Vector3(1, 0, 0) },
@@ -81,6 +92,8 @@ export function carMaterial(
       uniform vec3 uAccent2;
       uniform vec3 uHelmet;
       uniform vec3 uHelmet2;
+      uniform vec3 uHelmet3;
+      uniform float uPattern;
       uniform vec3 uCompound;
       uniform float uBrake;
       uniform float uBeacon;
@@ -89,11 +102,17 @@ export function carMaterial(
       uniform float uUnder;
       uniform float uAlong;
       uniform vec3 uAcross;
+      uniform samplerCube uProbe;
+      uniform float uProbeOn;
+      uniform float uSame;
+      /** What the car sees that way. The blurrier the surface, the smaller the copy. */
+      vec3 gSeen(vec3 way, float rough) { return min(textureLod(uProbe, way, rough * 6.0).rgb, vec3(7.0)); }
       ${LIVERY_LOOKUP}
       float gRough;
       float gMetal;
       float gCoat;
       float gCoatRough;
+      float gGlint;
 
       /** 1 on a line \`w\` wide, softened to a pixel. */
       float seam(float d, float w) {
@@ -128,12 +147,11 @@ export function carMaterial(
       vec3 gLivery(vec3 p, vec3 n, float ax, bool trim) {
         vec3 col;
         if (p.z > 1.95 && (p.y < 0.14 || ax > 0.2)) {
-          col = ax > 0.72 && abs(n.x) > 0.6 ? liverySide(p, n.x) : liveryWing(p);
+          col = ax > 0.6 && abs(n.x) > 0.6 ? liverySide(p, n.x) : liveryWing(p);
         } else if (p.z < -1.78 && p.y > 0.42) {
           col = ax > 0.495 ? liverySide(p, abs(n.x) > 0.5 ? n.x : p.x)
             : p.z < -2.17 ? liveryFlap(p, (p.y - 0.865) / 0.15, step(0.0, n.z)) : liverySwatch(0.0);
         } else if (trim) {
-          // The halo is a thin thing: whichever way it faces, it is one colour.
           col = p.y > 0.98 ? uAccent2 : ax > 0.45 ? liverySwatch(1.0) : liverySide(p, p.x);
         } else {
           col = gFlank(p, n, ax);
@@ -146,9 +164,10 @@ export function carMaterial(
         vec3 n = normalize(vFacing + 1e-5);
         gAcross = dFdx(p);
         gDown = dFdy(p);
+        vec2 atX = dFdx(vPolar), atY = dFdy(vPolar);
         float ax = abs(p.x);
         vec3 col = vec3(0.014, 0.014, 0.015);
-        gRough = 0.5; gMetal = 0.0; gCoat = 0.22; gCoatRough = 0.2;
+        gRough = 0.5; gMetal = 0.0; gCoat = 0.22; gCoatRough = 0.2; gGlint = 0.3;
 
         if (${is(PART.carbon)} || ${is(PART.floor)}) {
           // Twill: only there when you are close enough to see it.
@@ -158,21 +177,76 @@ export function carMaterial(
           col *= 1.0 + (twill - 0.5) * 0.9 * fade;
         } else if (${is(PART.paint)} || ${is(PART.accent)}) {
           col = gLivery(p, n, ax, ${is(PART.accent)});
+          gGlint = 1.0;
           gRough = mix(0.36, 0.42, uSatin); gMetal = mix(0.12, 0.22, uSatin); gCoat = mix(1.0, 0.5, uSatin); gCoatRough = mix(0.035, 0.24, uSatin);
+        } else if (${is(PART.halo)}) {
+          col = vPolar.y > 2.0 ? vec3(0.014) : liveryHoop(vPolar, atX, atY);
+          gGlint = 0.8;
+          gRough = mix(0.36, 0.42, uSatin); gMetal = 0.1; gCoat = mix(1.0, 0.5, uSatin); gCoatRough = mix(0.05, 0.24, uSatin);
+        } else if (${is(PART.flap)}) {
+          // Paint on what faces the road ahead; bare carbon underneath.
+          if (n.y > 0.0) col = liveryBlade(vPolar, atX, atY);
+          gRough = 0.4; gCoat = 0.8; gCoatRough = 0.08;
+        } else if (${is(PART.badge)}) {
+          col = liveryMirror(vPolar, atX, atY);
+          gRough = 0.4; gCoat = 0.8; gCoatRough = 0.08;
         } else if (${is(PART.helmet)}) {
           vec3 q = p - vec3(0.0, 0.725, 0.105);
           col = uHelmet;
-          float crown = abs(q.x) - 0.018;
-          col = mix(col, uHelmet2, (1.0 - above(abs(abs(q.x) - 0.045) - 0.014)) * step(0.0, q.y));
-          col = mix(col, vec3(0.02), (1.0 - above(crown)) * step(0.02, q.y));
-          col = mix(col, uHelmet2, 1.0 - above(q.y + 0.028 + q.z * 0.25));
+          float turn = atan(abs(q.x), q.z), lift = q.y / 0.135;
+          vec2 on = vec2(turn * 1.1, lift);
+          if (uPattern < 0.5) {
+            col = mix(col, uHelmet2, (1.0 - above(abs(abs(q.x) - 0.045) - 0.014)) * step(0.0, q.y));
+            col = mix(col, vec3(0.02), (1.0 - above(abs(q.x) - 0.018)) * step(0.02, q.y));
+            col = mix(col, uHelmet2, 1.0 - above(q.y + 0.028 + q.z * 0.25));
+          } else if (uPattern < 1.5) {
+            // Doodled over from edge to edge.
+            float n = gNoise(vec2(q.x, q.z + q.y * 0.6) * 46.0) * 0.65 + gNoise(vec2(q.y - q.x * 0.4, q.z) * 58.0 + 7.0) * 0.35;
+            float line_ = abs(fract(n * 4.2) - 0.5) - 0.13;
+            col = mix(uHelmet2, uHelmet, above(line_));
+          } else if (uPattern < 2.5) {
+            // Two colours sweeping back round the sides.
+            float sweep = on.y * 0.9 + sin(on.x * 1.7 + 0.5) * 0.55 - on.x * 0.32;
+            col = mix(col, uHelmet2, above(sweep - 0.05) * (1.0 - above(sweep - 0.42)));
+            col = mix(col, uHelmet3, above(sweep - 0.05) * (1.0 - above(sweep - 0.13)));
+            col = mix(col, uHelmet2, 1.0 - above(sweep + 0.62));
+          } else if (uPattern < 3.5) {
+            // One colour, piped along the edges of the vents.
+            col = mix(col, uHelmet2, 1.0 - above(abs(abs(q.x) - 0.052 + q.z * 0.12) - 0.0022));
+            col = mix(col, uHelmet2, (1.0 - above(abs(lift - 0.30 + on.x * 0.08) - 0.014)));
+            col = mix(col, uHelmet3, 1.0 - above(lift + 0.62));
+          } else if (uPattern < 4.5) {
+            // A cap over the top, a line round it, and the rest pale.
+            float brim = lift - 0.36 - 0.10 * cos(on.x * 2.0);
+            vec3 crown = mix(uHelmet, uHelmet2, 1.0 - above(abs(abs(q.x) - 0.030) - 0.0055));
+            crown = mix(crown, uHelmet3, 1.0 - above(abs(q.x) - 0.007));
+            col = mix(uHelmet2, crown, above(brim));
+            col = mix(col, uHelmet3, 1.0 - above(abs(brim + 0.13) - 0.035));
+            col = mix(col, uHelmet3, 1.0 - above(lift + 0.66));
+          } else if (uPattern < 5.5) {
+            vec2 tile = vec2(q.x, q.z + q.y * 0.35) * 26.0;
+            vec2 cell = floor(tile), in_ = fract(tile);
+            float pick = gHash(cell + step(in_.x + in_.y, 1.0) * 3.7);
+            vec3 shard = pick < 0.40 ? uHelmet : pick < 0.72 ? uHelmet2 : uHelmet3;
+            col = mix(uHelmet, shard, above(lift - 0.34));
+            col = mix(col, uHelmet2, 1.0 - above(abs(lift - 0.26) - 0.03));
+            col = mix(col, uHelmet3, 1.0 - above(lift + 0.55));
+          } else {
+            // Red mane on white, over blue.
+            float mane = gNoise(vec2(q.x * 70.0, q.z * 22.0)) - 0.46;
+            col = mix(uHelmet, uHelmet3, above(mane) * above(lift - 0.45));
+            col = mix(uHelmet2, col, above(lift - 0.30));
+            col = mix(col, vec3(0.86), 1.0 - above(abs(lift - 0.27) - 0.02));
+          }
+          // The strip across the top of the visor, where the biggest name goes.
+          col = mix(col, vec3(0.03), (1.0 - above(abs(lift - 0.13) - 0.05)) * step(0.3, q.z / max(length(q.xz), 1e-4)));
           gRough = 0.3; gCoat = 1.0; gCoatRough = 0.03;
         } else if (${is(PART.visor)}) {
           col = vec3(0.16, 0.10, 0.045); gRough = 0.1; gMetal = 1.0; gCoat = 1.0; gCoatRough = 0.02;
         } else if (${is(PART.mirror)}) {
           col = vec3(0.86); gRough = 0.03; gMetal = 1.0; gCoat = 0.0;
         } else if (${is(PART.metal)}) {
-          col = vec3(0.34, 0.33, 0.32); gRough = 0.34; gMetal = 1.0; gCoat = 0.0;
+          col = vec3(0.34, 0.33, 0.32); gGlint = 1.0; gRough = 0.34; gMetal = 1.0; gCoat = 0.0;
         } else if (${is(PART.rubber)}) {
           // Slicks are scuffed smooth. Wets have grooves cut to throw water.
           float round = vPolar.x * 6.28318;
@@ -203,7 +277,7 @@ export function carMaterial(
           col = mix(still, liverySpun(out_ / 0.6, 0.0), uSpin);
           gRough = 0.38; gMetal = 0.25; gCoat = 0.6; gCoatRough = 0.12;
         } else if (${is(PART.nut)}) {
-          col = vBody.x > 0.0 ? vec3(0.55, 0.03, 0.03) : vec3(0.03, 0.10, 0.55); gRough = 0.3; gMetal = 0.8; gCoat = 0.0;
+          col = liverySwatch(2.0); gRough = 0.32; gMetal = 0.85; gCoat = 0.0;
         } else if (${is(PART.cloth)}) {
           col = vec3(0.035, 0.036, 0.040); gRough = 0.9; gCoat = 0.0;
         } else if (${is(PART.dark)}) {
@@ -245,8 +319,20 @@ export function carMaterial(
       } else if (${is(PART.screen)}) {
         totalEmissiveRadiance += vec3(0.10, 0.55, 0.75) * 0.35;
       }`,
+    around: /* glsl */ `
+      if (uProbeOn * uSame > 0.5) {
+        vec3 out_ = inverseTransformDirection(geometryNormal, viewMatrix);
+        vec3 back = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
+        iblIrradiance = PI * envMapIntensity * mix(gSeen(out_, 0.84), gSeen(out_, 1.0), 0.4);
+        radiance = gSeen(normalize(mix(back, out_, material.roughness * material.roughness)), material.roughness);
+        #ifdef USE_CLEARCOAT
+          clearcoatRadiance = gSeen(inverseTransformDirection(reflect(-geometryViewDir, geometryClearcoatNormal), viewMatrix), material.clearcoatRoughness);
+        #endif
+      }`,
     shade: /* glsl */ `
       {
+        // Woven carbon and rubber scatter the sun; only paint throws it back whole.
+        reflectedLight.directSpecular *= gGlint;
         float open = vShade;
         // Wheels turn, so what shades them is worked out from where they are.
         reflectedLight.indirectDiffuse *= open;
@@ -256,7 +342,15 @@ export function carMaterial(
           clearcoatSpecularIndirect *= dull * smoothstep(0.02, 0.5, open);
         #endif
         reflectedLight.directDiffuse *= mix(open, 1.0, 0.55);
-        if (uUnder > 0.0) {
+        if (uUnder > 0.0 && uProbeOn * uSame > 0.5) {
+          // The lamps in a tunnel are in what the car sees. The sun is not.
+          float dim = 1.0 - uUnder;
+          reflectedLight.directDiffuse *= dim;
+          reflectedLight.directSpecular *= dim;
+          #ifdef USE_CLEARCOAT
+            clearcoatSpecularDirect *= dim;
+          #endif
+        } else if (uUnder > 0.0) {
           // In a tunnel there is no sky to reflect. There are two rows of lamps, and
           // they run over the paint one after another.
           vec3 back = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
@@ -265,7 +359,7 @@ export function carMaterial(
           float row = exp(-gPow(abs(abs(side) / up - 1.15) * 2.1, 2.0)) * smoothstep(0.02, 0.25, back.y);
           float lamp = smoothstep(0.25, 0.40, abs(fract((uAlong + clamp(onward / up, -9.0, 9.0) * 4.0) / 6.4) - 0.5) * 2.0);
           float shine = 0.05 + 0.75 * gPow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 4.0);
-          vec3 seen = vec3(1.0, 0.80, 0.52) * (0.03 + 3.4 * row * lamp) * shine * open;
+          vec3 seen = vec3(1.0, 0.80, 0.52) * (0.03 + 3.4 * row * lamp) * shine * open * gCoat;
           float dim = 1.0 - uUnder;
           reflectedLight.directDiffuse *= dim;
           reflectedLight.directSpecular *= dim;

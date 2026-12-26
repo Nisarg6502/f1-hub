@@ -2,19 +2,22 @@
 
 import { ShapeUtils, Vector2 } from "three";
 
-import { ROOFS, STYLES, type GhostSurroundings, type Style } from "@/lib/ghost/surroundings";
+import { CROWNS, ROOFS, STYLES, type GhostSurroundings, type Style } from "@/lib/ghost/surroundings";
 import type { Ground } from "./ground";
-import { Solid, type Point } from "./solids";
+import { linear, Solid, type Point } from "./solids";
 
 /** What a wall is made of. The material reads these. */
-export const WALL = { plaster: 0, brick: 1, stone: 2, dark: 3, bands: 4, glass: 5, sheet: 6, pit: 7, canvas: 8, block: 9 } as const;
+export const WALL = { plaster: 0, brick: 1, stone: 2, dark: 3, bands: 4, glass: 5, sheet: 6, pit: 7, canvas: 8, block: 9, belle: 10, decks: 11, plain: 12, rail: 13, slab: 14, terraced: 15 } as const;
 export const TOP = { gravel: 0, tiles: 1, sheet: 2, slate: 3, plant: 4, canvas: 5, dome: 6 } as const;
 
 const STYLE_WALLS: Record<Style, readonly number[]> = {
   plain: [WALL.block, WALL.plaster, WALL.sheet], pit: [WALL.pit], shed: [WALL.sheet, WALL.sheet, WALL.block], canopy: [WALL.canvas],
   house: [WALL.plaster, WALL.plaster, WALL.brick], flats: [WALL.plaster, WALL.plaster, WALL.plaster, WALL.stone, WALL.brick],
-  office: [WALL.bands, WALL.stone, WALL.dark, WALL.brick], stone: [WALL.block, WALL.plaster],
+  office: [WALL.bands, WALL.stone, WALL.dark, WALL.brick], stone: [WALL.block, WALL.plaster], belle: [WALL.belle], decks: [WALL.decks],
 };
+
+/** From one floor to the next, as the material draws them. */
+const STOREY = 3.15;
 
 export interface Town {
   walls: ReturnType<Solid["build"]>;
@@ -28,9 +31,53 @@ export interface TownOptions {
   southern: boolean;
   /** A business district: tall means glass. */
   downtown: boolean;
+  /** Colours the fronts are painted, where they have balconies all the way up. */
+  fronts?: readonly string[];
+  /** Metres from a point to the nearest barrier, for what is worth building in full. */
+  away?: (x: number, z: number) => number;
 }
 
-export function buildTown(map: GhostSurroundings, ground: Ground, { southern, downtown }: TownOptions): Town | null {
+/** Flat roofs people sit out on. */
+const TERRACES: Point[] = [[0.46, 0.38, 0.30], [0.50, 0.48, 0.44], [0.38, 0.22, 0.14], [0.56, 0.55, 0.52], [0.33, 0.32, 0.30]];
+
+/** Towers, domes and spires that stand on a roof. */
+function buildCrown(pieces: readonly number[][], roof: number, walls: Solid, roofs: Solid) {
+  for (const [kind, e, n, up, w, d, h, degrees, wall, top] of pieces) {
+    const x = e / 10, z = -n / 10, y = roof + up / 10, a = w / 20, b = d / 20, tall = h / 10;
+    const turn = (degrees * Math.PI) / 180, c = Math.cos(turn), s = Math.sin(turn);
+    const at = (across: number, back: number, height: number): Point => [x + c * across + s * back, y + height, z - s * across + c * back];
+    walls.colour = linear(wall);
+    roofs.colour = linear(top);
+    const shape = CROWNS[kind];
+    if (shape === "box") {
+      const ring = [[-a, b], [a, b], [a, -b], [-a, -b]] as const;
+      ring.forEach(([p, q], k) => {
+        const [p1, q1] = ring[(k + 1) % 4];
+        walls.quad(at(p, q, 0), at(p1, q1, 0), at(p1, q1, tall), at(p, q, tall), WALL.plain, 0.5);
+      });
+      roofs.quad(at(-a, b, tall), at(a, b, tall), at(a, -b, tall), at(-a, -b, tall), TOP.dome, 0.5);
+      continue;
+    }
+    const around = 36, rows = shape === "dome" ? 9 : 1;
+    for (let k = 0; k < around; k += 1) {
+      const [t0, t1] = [k, k + 1].map((v) => (v / around) * Math.PI * 2);
+      for (let r = 0; r < rows; r += 1) {
+        const ring = (v: number) => (shape === "drum" ? [1, v] : shape === "spire" ? [1 - v, v] : [Math.cos((v * Math.PI) / 2), Math.sin((v * Math.PI) / 2)]);
+        const [r0, y0] = ring(r / rows), [r1, y1] = ring((r + 1) / rows);
+        const p = (t: number, out: number, lift: number) => at(Math.cos(t) * a * out, Math.sin(t) * b * out, lift * tall);
+        const middle = (t0 + t1) / 2, lean = shape === "drum" ? 0 : shape === "spire" ? 0.4 : Math.sin(((r + 0.5) / rows) * Math.PI * 0.5);
+        const nx = Math.cos(middle), nz = Math.sin(middle), flat = Math.sqrt(1 - lean * lean);
+        (shape === "drum" ? walls : roofs).quad(p(t0, r0, y0), p(t1, r0, y0), p(t1, r1, y1), p(t0, r1, y1), shape === "drum" ? WALL.plain : TOP.dome, 0.5, undefined,
+          [(c * nx + s * nz) * flat, lean, (-s * nx + c * nz) * flat]);
+      }
+    }
+  }
+  walls.colour = null;
+  roofs.colour = null;
+}
+
+export function buildTown(map: GhostSurroundings, ground: Ground, { southern, downtown, fronts, away }: TownOptions): Town | null {
+  const paints = fronts?.map((colour) => linear(parseInt(colour.slice(1), 16)));
   const walls = new Solid();
   const roofs = new Solid();
   const drawn: Town["blocks"] = [];
@@ -56,7 +103,7 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
     if (size < 11) return;
     const height = block.h / 10;
     // On a hill the back is a storey shorter than the front, not a storey taller.
-    const foot = base + Math.min(highest - base, 4) * 0.5;
+    const foot = block.u ? highest - 0.4 : base + Math.min(highest - base, 4) * 0.5;
     const top = foot + height;
     // The whole part says how tall it is, for whoever lights it.
     const seed = ((id * 0.61803398875) % 0.98) + 0.01 + Math.round(height + (style === "canopy" ? 0 : 0.7));
@@ -66,14 +113,27 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
     if (height > 34) wall = downtown ? [WALL.glass, WALL.bands, WALL.dark, WALL.glass][Math.floor(roll * 4)] : [WALL.plaster, WALL.bands, WALL.stone][Math.floor(roll * 3)];
     else if (style === "plain" && size > 700 && height < 13) wall = WALL.sheet;
     else if (style === "plain" && southern && height > 9) wall = WALL.plaster;
+    const near = away ? Math.min(...ring.map((p) => away(p.x, p.z))) : Infinity;
+    if (paints && ![WALL.belle, WALL.decks, WALL.pit, WALL.canvas].includes(wall as never) && style !== "shed" && !(downtown && height > 34)) {
+      // Nothing here is brick, and hardly anything is glass.
+      wall = style === "stone" ? WALL.block : height < 16 && (style === "office" || size > 700) ? WALL.belle : height > 40 && roll > 0.72 ? WALL.decks : WALL.plaster;
+    }
+    walls.colour = block.c !== undefined ? linear(block.c) : paints && wall !== WALL.sheet ? paints[Math.floor(((id * 0.5698) % 1) * paints.length)] : null;
+    roofs.colour = block.q !== undefined ? linear(block.q) : paints && style !== "canopy" && style !== "pit" ? TERRACES[Math.floor(((id * 0.7236) % 1) * TERRACES.length)] : null;
     if (style !== "canopy") drawn.push({ ring: ring.flatMap((p) => [p.x, p.z]), top, style });
     const out = area > 0 ? 1 : -1;
     const low = style === "canopy" ? top - 0.7 : block.l ? foot + block.l / 10 : base - 1.5;
 
     const sharp = (shape === "gabled" || shape === "hipped" || shape === "" && (style === "house" || style === "shed" && size < 1500)) && count === 4;
+    const mansard = shape === "mansard";
     const flat = !sharp && shape !== "pyramidal" && shape !== "dome" && shape !== "onion";
-    const parapet = flat && style !== "canopy" && style !== "shed" ? 0.7 : 0;
+    const parapet = flat && !mansard && style !== "canopy" && style !== "shed" ? 0.7 : 0;
+    // Close enough to see the depth of it, so give it some: a slab and a rail at
+    // each floor, set in from the corners, on all but the odd wall.
+    const terraces = near < 150 && height > 8 && (wall === WALL.plaster || wall === WALL.decks) && (wall === WALL.decks || roll > 0.16);
     let run = 0;
+    /** The same plaster, but its balconies are real, so close to it draws none. */
+    const face_ = terraces && wall === WALL.plaster ? WALL.terraced : wall;
     ring.forEach((a, k) => {
       const b = ring[(k + 1) % count];
       const long = Math.hypot(b.x - a.x, b.z - a.z);
@@ -81,7 +141,32 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
       const n: Point = [(out * (b.z - a.z)) / long, 0, (-out * (b.x - a.x)) / long];
       // Along the wall, and up from the street.
       const uv = [run, low - foot, run + long, low - foot, run + long, top + parapet - foot, run, top + parapet - foot];
-      walls.quad([a.x, low, a.z], [b.x, low, b.z], [b.x, top + parapet, b.z], [a.x, top + parapet, a.z], wall, seed, uv, n);
+      walls.quad([a.x, low, a.z], [b.x, low, b.z], [b.x, top + parapet, b.z], [a.x, top + parapet, a.z], face_, seed, uv, n);
+      if (terraces && long > 7) {
+        const inset = wall === WALL.decks ? 0 : roll > 0.55 ? 0.7 : 1.9, deep = wall === WALL.decks ? 1.7 : 1.25;
+        const ux = (b.x - a.x) / long, uz = (b.z - a.z) / long;
+        // Broken into flats along a long front.
+        const parts = wall === WALL.decks ? 1 : Math.max(1, Math.round(long / (roll > 0.55 ? 15 : 8.5)));
+        const paint = walls.colour;
+        for (let part = 0; part < parts; part += 1) {
+          const from = (long * part) / parts + inset, to = (long * (part + 1)) / parts - inset;
+          if (to - from < 2) continue;
+          const at = (l: number, off: number, y: number): Point => [a.x + ux * l + n[0] * off, y, a.z + uz * l + n[2] * off];
+          for (let y = foot + STOREY + 0.4; y < top - 1.2; y += STOREY) {
+            if (y < low + 0.5) continue;
+            walls.colour = [0.62, 0.59, 0.53];
+            walls.quad(at(from, 0, y), at(to, 0, y), at(to, deep, y), at(from, deep, y), WALL.slab, seed, undefined, [0, -1, 0]);
+            walls.quad(at(from, 0, y + 0.2), at(to, 0, y + 0.2), at(to, deep, y + 0.2), at(from, deep, y + 0.2), WALL.slab, seed, undefined, [0, 1, 0]);
+            walls.quad(at(from, deep, y), at(to, deep, y), at(to, deep, y + 0.2), at(from, deep, y + 0.2), WALL.slab, seed, undefined, n);
+            walls.colour = paint;
+            walls.quad(at(from, deep, y + 0.2), at(to, deep, y + 0.2), at(to, deep, y + 1.2), at(from, deep, y + 1.2), WALL.rail, seed, undefined, n);
+            for (const [end, way] of [[from, -1], [to, 1]] as const) {
+              walls.quad(at(end, 0, y + 0.2), at(end, deep, y + 0.2), at(end, deep, y + 1.2), at(end, 0, y + 1.2), WALL.rail, seed, undefined, [ux * way, 0, uz * way]);
+            }
+          }
+        }
+        walls.colour = paint;
+      }
       run += long;
       if (style === "canopy") roofs.beam([a.x, ground.heightAt(a.x, a.z) - 0.5, a.z], [a.x, low, a.z], 0.24, TOP.sheet, seed);
     });
@@ -141,6 +226,39 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
       });
       return;
     }
+    if (mansard) {
+      // A steep skirt of slate with rooms behind it, and a flat top nobody sees.
+      const steep = 3.4, back = 1.5;
+      const inner = ring.map((p, k) => {
+        const q = ring[(k + count - 1) % count], r = ring[(k + 1) % count];
+        const side = (m: typeof p, l: typeof p) => { const d = Math.hypot(l.x - m.x, l.z - m.z) || 1; return { x: (-out * (l.z - m.z)) / d, z: (out * (l.x - m.x)) / d }; };
+        const one = side(q, p), two = side(p, r), l = Math.max(0.6, 1 + one.x * two.x + one.z * two.z);
+        return { x: p.x + ((one.x + two.x) / l) * back, z: p.z + ((one.z + two.z) / l) * back };
+      });
+      ring.forEach((a, k) => {
+        const b = ring[(k + 1) % count], c = inner[(k + 1) % count], d = inner[k], long = Math.hypot(b.x - a.x, b.z - a.z);
+        if (long < 0.3) return;
+        const nx = (out * (b.z - a.z)) / long, nz = (-out * (b.x - a.x)) / long;
+        walls.quad([a.x + nx * 0.35, top - 0.5, a.z + nz * 0.35], [b.x + nx * 0.35, top - 0.5, b.z + nz * 0.35], [b.x + nx * 0.35, top + 0.1, b.z + nz * 0.35], [a.x + nx * 0.35, top + 0.1, a.z + nz * 0.35], WALL.plain, seed, undefined, [nx, 0, nz]);
+        roofs.quad([a.x, top, a.z], [b.x, top, b.z], [c.x, top + steep, c.z], [d.x, top + steep, d.z], TOP.slate, seed, [0, 0, long, 0, long, 3.7, 0, 3.7], [nx * 0.92, 0.4, nz * 0.92]);
+        const windows = near < 260 ? Math.floor(long / 3.6) : 0, turn = Math.atan2(-(b.z - a.z), b.x - a.x);
+        for (let i = 0; i < windows; i += 1) {
+          const t = (i + 0.5) / windows;
+          walls.box(a.x + (b.x - a.x) * t - nx * 0.75, top + 0.5, a.z + (b.z - a.z) * t - nz * 0.75, 1.35, 1.9, 1.5, turn, WALL.plain, seed);
+          walls.box(a.x + (b.x - a.x) * t - nx * 0.02, top + 0.75, a.z + (b.z - a.z) * t - nz * 0.02, 0.85, 1.35, 0.08, turn, WALL.glass, seed);
+        }
+      });
+      const contour = inner.map((p) => new Vector2(p.x, p.z));
+      roofs.fan(inner.map((p): Point => [p.x, top + steep, p.z]), ShapeUtils.triangulateShape(contour, []), TOP.gravel, seed, [0, 1, 0]);
+      if (block.x) buildCrown(block.x, top + 0.4, walls, roofs);
+      return;
+    }
+    if (block.x) {
+      const [w, r] = [walls.colour, roofs.colour];
+      buildCrown(block.x, top, walls, roofs);
+      walls.colour = w;
+      roofs.colour = r;
+    }
     face(top, style === "canopy" ? TOP.canvas : style === "shed" || wall === WALL.sheet ? TOP.sheet : TOP.gravel);
     if (style === "canopy") face(low, TOP.canvas);
     // Lift housings and air conditioning: what a flat roof has on it, and what
@@ -157,5 +275,7 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
       }
     }
   });
+  walls.colour = null;
+  roofs.colour = null;
   return walls.empty ? null : { walls: walls.build(), roofs: roofs.build(), blocks: drawn };
 }

@@ -353,6 +353,9 @@ export interface DriveWorld {
   ratios: Record<string, number>;
 }
 
+/** Share of its speed a car loses in a second of rubbing along a barrier. */
+const SCRAPE = 0.75;
+
 const UPSHIFT_RPM = 11_500;
 const DOWNSHIFT_RPM = 7_600;
 
@@ -370,7 +373,10 @@ export function step(car: DriveState, input: DriveInput, world: DriveWorld, dt: 
   car.brake = approach(car.brake, input.brake, 9 * dt);
 
   const edge = car.lat > 0 ? road.halfRight[car.index] : road.halfLeft[car.index];
-  const beyond = Math.abs(car.lat) - edge - KERB_M;
+  // Where the barrier is right by the road there is no grass to slow you down,
+  // so the last of the kerb does it: the dust and the marbles collect there.
+  const room = (car.lat > 0 ? road.wallRight : road.wallLeft)[car.index] - 1.5;
+  const beyond = Math.abs(car.lat) - edge - Math.min(KERB_M, Math.max(0, room));
   car.onGrass = beyond > 0;
   const surface = car.onGrass ? 0.42 : 1;
 
@@ -393,7 +399,8 @@ export function step(car: DriveState, input: DriveInput, world: DriveWorld, dt: 
   if (demand > 1) a -= 9 * (demand - 1) * 4;
   a -= GRAVITY * road.tangent[car.index * 3 + 1];
   // The further off, the softer it gets: nobody saves time by going straight on.
-  if (car.onGrass) a -= 4 + 0.16 * v * (1 + 1.3 * Math.min(1, Math.max(0, (beyond - 2.5) / 6)));
+  // At walking pace it lets go, or a car that has stopped there could never leave.
+  if (car.onGrass) a -= 4 * Math.min(1, v / 9) + 0.16 * v * (1 + 1.3 * Math.min(1, Math.max(0, (beyond - 2.5) / 6)));
   car.speed = Math.max(0, v + a * dt);
 
   car.heading += bend * car.speed * dt;
@@ -415,9 +422,11 @@ export function step(car: DriveState, input: DriveInput, world: DriveWorld, dt: 
     const into = Math.sin(wrapAngle(car.heading - roadHeading)) * side;
     if (into > 0) {
       car.impact = into * car.speed;
-      car.speed *= Math.max(0.25, 1 - into * 1.25);
+      car.speed *= Math.max(0.12, 1 - into * 3.2);
       car.heading = roadHeading - side * 0.02;
     }
+    // Leaning on it all the way down the street is no way to save time.
+    car.speed *= 1 - SCRAPE * dt;
     const over = Math.abs(at.lat) - limit;
     const flat = Math.hypot(tx, tz) || 1;
     car.x -= (-tz / flat) * side * over;

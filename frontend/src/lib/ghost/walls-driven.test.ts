@@ -76,6 +76,22 @@ describe.each(rounds.map((payload) => [payload.circuitId, payload] as const))("%
     }
   });
 
+  it("does not carry you round if you only hold the throttle", () => {
+    const pole = new LapPlayer(payload.laps[0], payload.dt, road.length, payload.gearRatios);
+    const { spec } = calibrate(road, pole, 340);
+    const world: DriveWorld = { road, spec, ratios: payload.gearRatios };
+    const car = spawn(road, 0, 0, 50);
+    settleGear(car, payload.gearRatios);
+    const from = car.progress;
+    let t = 0;
+    for (; t < pole.seconds * 1.3 && car.progress - from < road.length; t += 1 / 120) step(car, { steer: 0, throttle: 1, brake: 0 }, world, 1 / 120);
+    expect(car.progress - from).toBeLessThan(road.length);
+    // Slow, but never stuck: steering away from the barrier gets you going again.
+    const away = car.lat > 0 ? -1 : 1, before = { x: car.x, z: car.z };
+    for (let k = 0; k < 120 * 6; k += 1) step(car, { steer: k < 90 ? away * 0.5 : 0, throttle: 1, brake: 0 }, world, 1 / 120);
+    expect(Math.hypot(car.x - before.x, car.z - before.z)).toBeGreaterThan(15);
+  });
+
   it("does not reward going straight on", () => {
     const pole = payload.laps.map((lap) => new LapPlayer(lap, payload.dt, road.length, payload.gearRatios))
       .reduce((a, b) => (b.seconds < a.seconds ? b : a));

@@ -31,6 +31,8 @@ export interface Mood {
   paint: readonly [string, string] | null;
   /** Terracotta and shutters. */
   southern: boolean;
+  /** What the fronts are painted, where they have shutters, and balconies all the way up. */
+  fronts?: readonly string[];
   /** Tall buildings are glass. */
   downtown: boolean;
   /** Far country: how built up, and how rocky. */
@@ -80,7 +82,7 @@ const BY_CIRCUIT: Record<string, Mood> = {
   americas: { ...DRY, southern: false, kerbs: ["#b3141b", "#24479c"], paint: ["#a81e26", "#24479c"], bare: 0, built: 0.12 },
   zandvoort: { ...DRY, land: { ...DRY.land, lawn: "#6f7644", meadow: "#958d60", gravel: "#c8b48b" }, southern: false, kerbs: ["#d0641a", "#e4e2dc"], wooded: 0.12, built: 0.3, bare: 0, water: "#1c2c30", trees: ["gum", "olive", "bush"] },
   madring: { ...DRY, land: { ...DRY.land, urban: 0.0 }, built: 0.6, kerbs: ["#b3141b", "#e9c23a"] },
-  baku: { ...CITY, trees: ["poplar", "oak", "olive"], southern: true, bare: 0.7, water: "#1a2d2e" },
+  baku: { ...CITY, trees: ["poplar", "oak", "olive"], southern: true, fronts: ["#d9c39a", "#e2d0ab", "#cbb384", "#d8c7a8", "#e8dcc2", "#c9ae80"], bare: 0.7, water: "#1a2d2e" },
   catalunya: { ...DRY, wooded: 0.5, trees: ["olive", "gum", "poplar", "oak"], built: 0.5 },
   hungaroring: { ...PARK, land: { ...PARK.land, lawn: "#69733e", meadow: "#7b7848" }, wooded: 0.5, kerbs: ["#b3141b", "#e4e2dc"] },
   albert_park: { ...PARK, land: { ...PARK.land, lawn: "#6b783f" }, trees: ["gum", "gum", "oak", "palm"], wooded: 0.4, built: 0.85, downtown: true, water: "#1b2a28" },
@@ -88,7 +90,7 @@ const BY_CIRCUIT: Record<string, Mood> = {
   marina_bay: { ...CITY, land: { ...TROPIC.land, urban: 1 }, trees: ["palm", "gum", "beech"], water: "#0f2224", neon: 0.7 },
   sepang: { ...TROPIC, wooded: 0.8, built: 0.15 },
   miami: { ...TROPIC, land: { ...TROPIC.land, urban: 1 }, trees: ["palm", "palm", "gum"], built: 0.7, wooded: 0.25, paint: ["#1f7f86", "#2b8f93"], water: "#12353a", neon: 0.4 },
-  monaco: { ...CITY, land: { ...DRY.land, urban: 1, trees: "#465430" }, trees: ["olive", "palm", "gum"], southern: true, downtown: false, built: 1, bare: 0.75, water: "#0a2a38" },
+  monaco: { ...CITY, land: { ...DRY.land, urban: 1, lawn: "#4c6a30", dry: "#6f7440", meadow: "#51683a", trees: "#3f5230" }, trees: ["olive", "palm", "gum", "palm"], southern: true, downtown: false, fronts: ["#f0e2c4", "#f4ecdc", "#eccfa0", "#f2dcae", "#f3f0e8", "#e6b48e", "#edd3b4", "#f0e6cf"], built: 1, bare: 0.75, water: "#0a2a38" },
   interlagos: { ...PARK, land: { ...PARK.land, lawn: "#5a6e35" }, trees: ["gum", "oak", "palm", "gum"], kerbs: ["#1f7f3f", "#e0ba2e"], southern: true, built: 0.95, downtown: true, water: "#1d2a22" },
   shanghai: { ...PARK, land: { ...PARK.land, lawn: "#62713a" }, built: 0.6, downtown: true, trees: ["beech", "poplar", "oak"] },
   rodriguez: { ...DRY, land: { ...DRY.land, lawn: "#68753f" }, trees: ["gum", "oak", "poplar"], built: 1, bare: 0.4 },

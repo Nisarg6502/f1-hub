@@ -195,7 +195,7 @@ function Car({ runtime, id, parts, air, shade, fine, standings, tunnels }: {
     const accent = second ? "#d8ef1c" : kit ? "#0c0d0f" : "#f2f2ef";
     const made = carMaterial(air, {
       accent, sheet: NOTHING, satin: kit?.satin ?? 0,
-      helmet: kit?.drivers[number]?.helmet ?? ["#d2d2d0", second ? "#d8ef1c" : paint],
+      helmet: kit?.drivers[number]?.helmet ?? ["stripes", "#d2d2d0", second ? "#d8ef1c" : paint, "#101114"],
     });
     // Always see-through as far as the renderer knows, so thinning out does not
     // mean a new shader halfway round the lap.
@@ -253,6 +253,10 @@ function Car({ runtime, id, parts, air, shade, fine, standings, tunnels }: {
     uniforms.uRun.value = frame.rolled * 0.18 + runtime.clock * 0.4;
     const at = ((sample.s % runtime.road.length) + runtime.road.length) % runtime.road.length;
     uniforms.uUnder.value = coverAt(tunnels, at);
+    // One of them in the tunnel and the other out of it do not see the same things.
+    const { frame: watched } = runtime.hero;
+    const near = Math.hypot(watched.x - frame.x, watched.z - frame.z) < 90;
+    uniforms.uSame.value = near && Math.abs(runtime.cover - uniforms.uUnder.value) < 0.5 ? 1 : 0;
     uniforms.uAlong.value = at;
     uniforms.uAcross.value.copy(x);
     uniforms.uSpin.value = Math.min(1, ((sample.speed / 3.6) * SHUTTER) / WHEEL_RADIUS / 1.1);

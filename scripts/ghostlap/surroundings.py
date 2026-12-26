@@ -26,6 +26,7 @@ from typing import Iterable
 
 import cv2
 import numpy as np
+from PIL import ImageColor
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
@@ -566,6 +567,16 @@ def barrier_profile(road: Road, osm: Osm, place: Placer, areas: list[Area], grou
     return wall, kind, known
 
 
+def hold_walls(road: Road, wall: dict[int, np.ndarray], usual: float, open_: Iterable[tuple[float, float, int, float]]) -> None:
+    """Keep barriers beside the road, but for the places with room to run on."""
+    s = np.arange(road.count) * road.spacing
+    limit = {side: np.full(road.count, usual) for side in (-1, 1)}
+    for start, end, side, metres in open_:
+        limit[side][(s >= start) & (s <= end)] = metres
+    for side in (-1, 1):
+        wall[side] = _gentle(np.minimum(wall[side], limit[side]), WALL_SLOPE * road.spacing)
+
+
 def _give_way(road: Road, wall: dict[int, np.ndarray], least: float) -> None:
     """Pull barriers back out of the run-off of any other piece of the lap.
 
@@ -731,6 +742,15 @@ def stand_front(ring: np.ndarray, road: Road, step: float = 5.0) -> dict | None:
     return {"front": pts, "depth": deep, "reach": reach}
 
 
+def stand_ring(stand: dict) -> np.ndarray:
+    """The ground a stand covers."""
+    front = np.asarray(stand["front"], float)
+    along = np.gradient(front, axis=0)
+    along /= np.maximum(np.hypot(*along.T)[:, None], 1e-9)
+    back = front - np.stack([along[:, 1], -along[:, 0]], axis=1) * np.asarray(stand["depth"])[:, None]
+    return np.vstack([front, back[::-1]])
+
+
 def cut_back(ring: np.ndarray, blocked: np.ndarray, canvas: Canvas) -> list[np.ndarray]:
     """What is left of a footprint once the road and its run-off are taken out."""
     low, high = ring.min(axis=0) - 2, ring.max(axis=0) + 2
@@ -760,12 +780,110 @@ def _roof(tags: Tags) -> str:
     return shape if shape in {"flat", "gabled", "hipped", "pyramidal", "dome", "round", "skillion", "onion"} else ""
 
 
-def build_blocks(osm: Osm, areas: list[Area], road: Road, blocked: np.ndarray, water: np.ndarray, canvas: Canvas) -> tuple[list[dict], list[dict], dict]:
-    """Every building worth drawing, and the stands among them."""
+#: What people mean by the name of a colour when it is a wall.
+PAINTED_WALLS = {
+    "yellow": "#ecd8a2", "orange": "#dca880", "red": "#b0705c", "green": "#a3b19c", "blue": "#a2b3c3", "pink": "#e5c3b8", "purple": "#a99cb0",
+    "brown": "#9a7f68", "beige": "#e2d6bd", "cream": "#ece0c4", "white": "#efece4", "black": "#34353a", "grey": "#a9a8a4", "gray": "#a9a8a4", "gold": "#d3b77c",
+}
+
+
+def colour_of(text: str | None, plain: bool = False) -> int | None:
+    """A colour somebody wrote on the map, as one number.
+
+    People write "yellow" for a wall the colour of custard. Unless it is
+    `plain`, it is taken as that sort of colour, not as a paint.
+    """
+    if not text:
+        return None
+    try:
+        name = text.strip().lower().replace("_", "").replace(" ", "")
+        r, g, b = ImageColor.getrgb(name if plain else PAINTED_WALLS.get(name.removeprefix("light").removeprefix("dark"), name))[:3]
+    except ValueError:
+        return None
+    if not plain:
+        grey = 0.35 * r + 0.5 * g + 0.15 * b
+        strong = (max(r, g, b) - min(r, g, b)) / max(1, max(r, g, b))
+        keep = min(1.0, 0.42 / max(strong, 1e-6))
+        r, g, b = (min(235, max(38, round(grey + (v - grey) * keep))) for v in (r, g, b))
+    return r << 16 | g << 8 | b
+
+
+def in_parts(areas: list[Area]) -> list[Area]:
+    """Buildings that somebody has mapped piece by piece, as their pieces.
+
+    A tower on a podium is one outline with one height, and wrong. Where the
+    pieces are there too, and between them cover it, they are used instead.
+    """
+    pieces = [a for a in areas if a.tags.get("building:part", "no") != "no" and not a.tags.get("building") and not a.tags.get("layer", "0").startswith("-")]
+    if not pieces:
+        return areas
+    middles = np.array([a.outer.mean(axis=0) for a in pieces])
+    sizes = np.array([abs(ring_area(a.outer[:, 0], a.outer[:, 1])) for a in pieces])
+    used = np.zeros(len(pieces), bool)
+    out: list[Area] = [a for a in areas if a.tags.get("building", "no") == "no" and a.tags.get("building:part", "no") == "no"]
+    whole_ones = [a for a in areas if a.tags.get("building", "no") != "no"]
+    # The tightest outline first, so a piece inside two of them belongs to one.
+    for area in sorted(whole_ones, key=lambda a: abs(ring_area(a.outer[:, 0], a.outer[:, 1]))):
+        ring = area.outer.astype(np.float32)
+        near = np.flatnonzero(((middles >= ring.min(axis=0)) & (middles <= ring.max(axis=0))).all(axis=1))
+        mine = [i for i in near if not used[i] and cv2.pointPolygonTest(ring[:, None], (float(middles[i][0]), float(middles[i][1])), False) >= 0]
+        used[mine] = True
+        if is_stand(area.tags) or area.tags.get("attraction") == "big_wheel" or area.tags.get("man_made"):
+            # These are built from their outline, by something that knows how.
+            out.append(area)
+            continue
+        if sizes[mine].sum() < 0.6 * abs(ring_area(ring[:, 0], ring[:, 1])):
+            out.append(area)
+        # What the whole of it says goes for each piece that does not say otherwise.
+        whole = {k: v for k, v in area.tags.items() if k not in {"min_height", "roof:shape"}}
+        for i in mine:
+            own = {k: v for k, v in pieces[i].tags.items() if k != "building:part"}
+            sized = {"height", "building:levels", "building:height"}
+            base = {k: v for k, v in whole.items() if k not in sized} if sized & own.keys() else whole
+            out.append(Area(pieces[i].outer, pieces[i].inners, {**base, **own, "building": area.tags["building"]}, pieces[i].ref))
+    return out
+
+
+#: Buildings whose height says nothing about the house next door.
+ODD_ONES = {"shed", "canopy", "house", "stone", "pit"}
+
+
+class Heights:
+    """How tall buildings are round here, for the ones nobody has measured."""
+
+    def __init__(self, areas: list[Area]):
+        at, tall = [], []
+        for area in areas:
+            size = abs(ring_area(area.outer[:, 0], area.outer[:, 1]))
+            if not area.tags.get("building") or size < 60 or style_of(area.tags, size) in ODD_ONES:
+                continue
+            height, source = parse_height(area.tags)
+            if source != "guess":
+                at.append(area.outer.mean(axis=0))
+                tall.append(height)
+        self.tall = np.array(tall)
+        self.tree = cKDTree(np.array(at)) if at else None
+
+    def like(self, point: np.ndarray, size: float) -> float | None:
+        if self.tree is None:
+            return None
+        near = self.tree.query_ball_point(point, 170.0)
+        if len(near) < 5:
+            return None
+        usual = float(np.median(self.tall[near]))
+        # What covers a whole block is a market or a school, not a tower lying down,
+        # and what covers a parking space is a kiosk, not one standing up.
+        most = 14.0 if size > 2200 else 5.0 if size < 90 else 9.5 if size < 170 else 34.0
+        return float(np.clip(usual, 4.0, most))
+
+
+def build_blocks(osm: Osm, areas: list[Area], road: Road, blocked: np.ndarray, water: np.ndarray, canvas: Canvas, known=()) -> tuple[list[dict], list[dict], dict]:
+    """Every building worth drawing, and the stands among them. `known` corrects the map: see places.py."""
     blocks: list[dict] = []
     stands: list[dict] = []
-    tally = {"mapped": 0, "stands": 0, "cut": 0, "gone": 0, "far": 0}
-    for area in areas:
+    tally = {"mapped": 0, "stands": 0, "cut": 0, "gone": 0, "far": 0, "like": 0, "known": 0}
+    around = Heights(areas)
+    for area in in_parts(areas):
         tags = area.tags
         kind = tags.get("building")
         if tags.get("leisure") != "bleachers" and (not kind or kind in {"no", "bridge"}):
@@ -780,6 +898,16 @@ def build_blocks(osm: Osm, areas: list[Area], road: Road, blocked: np.ndarray, w
             continue
         tally["mapped"] += 1
         height, source = parse_height(tags)
+        told = next((say for where, say in known if (where == tags.get("name") if isinstance(where, str) else
+                     cv2.pointPolygonTest(ring.astype(np.float32)[:, None], (float(where[0]), float(where[1])), False) >= 0)), {})
+        tally["known"] += bool(told)
+        if source == "guess" and not told and style_of(tags, size) not in ODD_ONES and size > 45:
+            usual = around.like(ring.mean(axis=0), size)
+            if usual is not None:
+                height, source = usual, "like"
+                tally["like"] += 1
+        if "h" in told:
+            height, source = told["h"], "known"
         far = float(road.tree.query(densify(np.vstack([ring, ring[:1]]), 4.0))[0].min())
         # From trackside a shed half a kilometre off is not there.
         if far > 300 and size * height < 1200 or far > 600 and size * height < 5000:
@@ -797,7 +925,7 @@ def build_blocks(osm: Osm, areas: list[Area], road: Road, blocked: np.ndarray, w
                     stands.append({"front": shape["front"], "depth": shape["depth"], "h": height, "roof": bool(covered)})
                     tally["stands"] += 1
                 else:
-                    blocks.append({"ring": piece, "h": height, "style": "plain", "roof": "", "low": 0.0})
+                    blocks.append({"ring": piece, "h": height, "style": "plain", "roof": "", "low": 0.0, "wall": None, "top": None, "crown": []})
             continue
         pieces = [ring]
         if kind != "roof" and canvas.at(blocked, densify(np.vstack([ring, ring[:1]]), 0.7)).any():
@@ -810,13 +938,43 @@ def build_blocks(osm: Osm, areas: list[Area], road: Road, blocked: np.ndarray, w
             low = float(tags.get("min_height", "0").replace("m", "") or 0)
         except ValueError:
             low = 0.0
-        style = style_of(tags, size)
+        style = told.get("style") or style_of(tags, size)
         if source == "guess" and style == "house":
             height = 6.5
-        for piece in pieces:
+        for i, piece in enumerate(pieces):
             east, north = simplify_ring(piece[:, 0], piece[:, 1], 0.4 if far < 120 else 1.2)
-            blocks.append({"ring": np.stack([east, north], axis=1), "h": height, "style": style, "roof": _roof(tags), "low": low if low < height - 2 else 0.0})
+            blocks.append({
+                "ring": np.stack([east, north], axis=1), "h": height, "style": style, "roof": told.get("roof") or _roof(tags), "low": low if low < height - 2 else 0.0,
+                "wall": colour_of(told.get("wall"), True) if "wall" in told else colour_of(tags.get("building:colour") if tags.get("building:material") not in {"glass", "mirror"} else None),
+                "top": colour_of(told.get("top"), True) if "top" in told else colour_of(tags.get("roof:colour")), "uphill": told.get("uphill", False),
+                "crown": told.get("crown", []) if i == 0 else [],
+            })
     return blocks, stands, tally
+
+
+def _beside(road: Road, wall: dict[int, np.ndarray], start: float, end: float, side: int, back: float, step: float = 5.0) -> np.ndarray:
+    """A line along the lap, `back` metres behind the barrier."""
+    i = np.arange(round(start / road.spacing), round(end / road.spacing) + 1, max(1, round(step / road.spacing))) % road.count
+    # The barrier wanders in and out. What stands behind it is put up straight.
+    out = ndimage.gaussian_filter1d((road.half(side) + wall[side])[i], 3, mode="nearest") + back
+    out = np.maximum(out, (road.half(side) + wall[side])[i] + 0.8)
+    return road.centre[i] + road.normal[i] * (side * out)[:, None]
+
+
+def weekend_stands(road: Road, wall: dict[int, np.ndarray], spots) -> list[dict]:
+    """Stands that are only there for the race, from a list of where they go."""
+    out = []
+    for start, end, side, depth, height, back in spots:
+        line = _beside(road, wall, start, end, side, back)
+        # Seats are on the left of travel along it, looking back at the road.
+        out.append({"front": line[::-1] if side > 0 else line, "depth": np.full(len(line), depth), "h": height, "roof": False})
+    return out
+
+
+def weekend_pits(road: Road, wall: dict[int, np.ndarray], spot) -> dict:
+    start, end, side, back, depth, height = spot
+    near, far = _beside(road, wall, start, end, side, back, 12.0), _beside(road, wall, start, end, side, back + depth, 12.0)
+    return {"ring": np.vstack([near, far[::-1]]), "h": height, "style": "pit", "roof": "flat", "low": 0.0, "wall": None, "top": None, "crown": []}
 
 
 # ---------------------------------------------------------------------------
@@ -1000,6 +1158,51 @@ def tree_spots(osm: Osm, place: Placer, canvas: Canvas, road: Road, blocked: np.
 
 #: What a stream is in the ground map: enough to be painted, too little to be a hole.
 PAINTED = 102
+
+
+#: Streets with room for a row of trees.
+AVENUES = {"primary", "secondary", "tertiary", "residential", "unclassified", "pedestrian", "living_street", "footway"}
+
+
+def street_trees(osm: Osm, place: Placer, canvas: Canvas, road: Road, solid: np.ndarray, ground: dict[str, np.ndarray], taken: np.ndarray, reach: float = 420.0, most: int = 700) -> np.ndarray:
+    """Trees along the pavements of a town. Nobody has mapped each one, so which
+    streets have them is made up; that they stand clear of the road is not."""
+    rng = np.random.default_rng(len(osm.ways))
+    out = []
+    for refs, tags in osm.ways.values():
+        kind = tags.get("highway")
+        if kind not in AVENUES or tags.get("tunnel") or tags.get("bridge") or tags.get("indoor") or tags.get("covered") == "yes" or tags.get("layer", "0") != "0":
+            continue
+        line = place.line(refs)
+        if len(line) < 2 or road.tree.query(line)[0].min() > reach or rng.random() > (0.35 if kind == "footway" else 0.62):
+            continue
+        spots = densify(line, 13.0)
+        way = np.gradient(spots, axis=0)
+        way /= np.maximum(np.hypot(*way.T)[:, None], 1e-9)
+        off = (road_width(tags) or 4.0) / 2 + 1.3
+        for side in ((1,) if kind == "footway" else (-1, 1)):
+            out.append(spots + np.stack([way[:, 1], -way[:, 0]], axis=1) * side * off + rng.normal(0, 0.5, spots.shape))
+    if not out:
+        return np.zeros((0, 2))
+    trees = np.vstack(out)
+    inside = (trees[:, 0] > canvas.e0 + 4) & (trees[:, 0] < canvas.e1 - 4) & (trees[:, 1] > canvas.n0 + 4) & (trees[:, 1] < canvas.n1 - 4)
+    trees = trees[inside]
+    # Not against a wall, not in a basin, and nowhere near the racing.
+    walls = cv2.dilate(solid, np.ones((9, 9), np.uint8))
+    clear = (canvas.at(walls, trees) == 0) & (canvas.at(ground["water"], trees) == 0) & (canvas.at(ground["tarmac"], trees) < 60) & (road.tree.query(trees)[0] > 13)
+    trees = trees[clear]
+    kept: list[np.ndarray] = []
+    near = cKDTree(taken) if len(taken) else None
+    cells: set[tuple[int, int]] = set()
+    for tree in trees[np.argsort(road.tree.query(trees)[0])]:
+        cell = (int(tree[0] // 8), int(tree[1] // 8))
+        if cell in cells or near is not None and near.query(tree)[0] < 6:
+            continue
+        cells.add(cell)
+        kept.append(tree)
+        if len(kept) >= most:
+            break
+    return np.array(kept).reshape(-1, 2)
 
 
 def water_bodies(mask: np.ndarray, canvas: Canvas, heights, road: Road, least_m2: float = 140.0) -> tuple[list[dict], np.ndarray]:

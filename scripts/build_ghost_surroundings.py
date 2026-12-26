@@ -40,7 +40,7 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_track_scenery import fetch_osm, parse_osm  # noqa: E402
-from ghostlap import surroundings as sr  # noqa: E402
+from ghostlap import places, surroundings as sr  # noqa: E402
 from ghostlap.road import settle_terrain  # noqa: E402
 from trackgeo.project import to_enu, to_geo  # noqa: E402
 from trackgeo.scenery import scenery_bounds  # noqa: E402
@@ -71,8 +71,9 @@ TUNNEL_GAP = {"monaco": 130.0}
 GROUND_MARGIN_M = 430.0
 #: Rings of far country: how many, and how far out the last one is.
 RINGS, SPOKES, FAR_M = 30, 192, 17_000.0
-STYLES = ["plain", "pit", "shed", "canopy", "house", "flats", "office", "stone"]
-ROOFS = ["", "flat", "gabled", "hipped", "pyramidal", "dome", "round", "skillion", "onion"]
+STYLES = ["plain", "pit", "shed", "canopy", "house", "flats", "office", "stone", "belle", "decks"]
+ROOFS = ["", "flat", "gabled", "hipped", "pyramidal", "dome", "round", "skillion", "onion", "mansard"]
+CROWNS = ["box", "drum", "dome", "spire"]
 RAILS = ["fence", "wall", "hedge", "rail"]
 #: Buildings beyond this many are the ones you would miss least.
 MOST_BLOCKS = 1700
@@ -200,11 +201,19 @@ def survey(circuit: str, payload: dict) -> dict:
     ground = sr.paint_ground(canvas, osm, place, areas, broken, road)
     street = circuit in STREET
     wall, kind, known = sr.barrier_profile(road, osm, place, areas, ground, canvas, street=street)
+    if circuit in places.WALLS:
+        sr.hold_walls(road, wall, *places.WALLS[circuit])
     blocked = sr.corridor_mask(canvas, road, wall, 0.5)
-    blocks, stands, tally = sr.build_blocks(osm, areas, road, blocked, ground["water"], canvas)
+    blocks, stands, tally = sr.build_blocks(osm, areas, road, blocked, ground["water"], canvas, places.BUILDINGS.get(circuit, ()))
+    stands += sr.weekend_stands(road, wall, places.STANDS.get(circuit, ()))
+    if circuit in places.PITS:
+        blocks.append(sr.weekend_pits(road, wall, places.PITS[circuit]))
     bridges, tunnels = sr.over_the_road(osm, place, road, TUNNEL_GAP.get(circuit, 45.0))
     near, country, heights = terrain_of(circuit, track, road)
     pools, ground["water"] = sr.water_bodies(ground["water"], canvas, heights, road)
+    for pool in pools:
+        middle = pool["ring"].mean(axis=0)
+        pool["swim"] = any(a.tags.get("leisure") == "swimming_pool" and np.hypot(*(a.outer.mean(axis=0) - middle)) < 14 for a in areas)
     join_the_sea(country, pools, canvas)
     if len(blocks) > MOST_BLOCKS:
         weigh = lambda b: b["h"] * math.sqrt(abs(sr.ring_area(b["ring"][:, 0], b["ring"][:, 1]))) / (40 + road.tree.query(b["ring"])[0].min())  # noqa: E731
@@ -215,8 +224,20 @@ def survey(circuit: str, payload: dict) -> dict:
     solid = blocked.copy()
     for block in blocks:
         canvas.fill(solid, block["ring"])
+    for stand in stands:
+        canvas.fill(solid, sr.stand_ring(stand))
+    if street:
+        trees = np.vstack([trees, sr.street_trees(osm, place, canvas, road, solid, ground, trees)])
     cars = sr.parked_cars(areas, road, canvas, solid)
-    boats = sr.moored_boats(osm, place, road, ground["water"], canvas)
+    if len(cars):
+        # Car parks on a cliff are really inside it.
+        rise = [np.abs(heights(cars[:, :2] + d) - heights(cars[:, :2] - d)) for d in ([4.0, 0.0], [0.0, 4.0])]
+        cars = cars[np.hypot(*rise) < 1.0]
+    afloat = ground["water"].copy()
+    for pool in pools:
+        if pool["swim"]:
+            cv2.fillPoly(afloat, [canvas.px(pool["ring"])], 0, cv2.LINE_8, sr.SHIFT)
+    boats = sr.moored_boats(osm, place, road, cv2.morphologyEx(afloat, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)), canvas)
     shift = float(np.hypot(*place.shift.T).max())
     print(
         f"{circuit}: wall mapped {100 * known[-1].mean():.0f}% L {100 * known[1].mean():.0f}% R, "
@@ -277,6 +298,12 @@ def locate(circuit: str, track: dict) -> dict:
     return {"lat": round(float(lats[0]), 7), "lon": round(float(lons[0]), 7)}
 
 
+def crown(piece: tuple) -> list:
+    """What stands on a roof: its shape, middle, height above the roof, size, turn and two colours."""
+    shape, e, n, up, wide, deep, tall, turn, wall, top = piece
+    return [CROWNS.index(shape), *(int(round(v * 10)) for v in (e, n, up, wide, deep, tall)), int(turn), sr.colour_of(wall, True), sr.colour_of(top, True)]
+
+
 def write(circuit: str, path: Path, payload: dict, found: dict) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     canvas, ground, track = found["canvas"], found["ground"], payload["track"]
@@ -286,14 +313,17 @@ def write(circuit: str, path: Path, payload: dict, found: dict) -> None:
         "ground": {"e_min_m": round(canvas.e0, 2), "n_max_m": round(canvas.n1, 2), "width_m": round(canvas.width * canvas.res, 2), "height_m": round(canvas.height * canvas.res, 2)},
         "terrain": found["terrain"], "country": found["country"],
         "blocks": [{"s": STYLES.index(b["style"]), "h": int(round(b["h"] * 10)), **({"l": int(round(b["low"] * 10))} if b["low"] else {}),
-                    **({"r": ROOFS.index(b["roof"])} if b["roof"] else {}), "p": dm(b["ring"])} for b in found["blocks"]],
+                    **({"r": ROOFS.index(b["roof"])} if b["roof"] else {}), **({"c": b["wall"]} if b["wall"] is not None else {}), **({"q": b["top"]} if b["top"] is not None else {}), **({"u": 1} if b.get("uphill") else {}),
+                    **({"x": [crown(piece) for piece in b["crown"]]} if b["crown"] else {}), "p": dm(b["ring"])} for b in found["blocks"]],
         "stands": [{"h": int(round(s["h"] * 10)), "roof": s["roof"], "p": dm(s["front"]), "d": dm(s["depth"])} for s in found["stands"]],
+        # Nobody needs to make any up.
+        **({"placed": True} if circuit in places.STANDS else {}),
         "rails": [{"k": RAILS.index(r["kind"]), "p": dm(r["line"])} for r in found["rails"]],
         "trees_dm": dm(found["trees"]),
         # Bearings in whole degrees, anticlockwise from east.
         "cars": [int(v) for e, n, a in found["cars"] for v in (round(e * 10), round(n * 10), round(math.degrees(a)) % 360)],
         "boats": [int(v) for e, n, a, size in found["boats"] for v in (round(e * 10), round(n * 10), round(math.degrees(a)) % 360, round(size * 10))],
-        "waters": [{"u": round(p["level"], 2), "p": dm(p["ring"]), "holes": [dm(h) for h in p["holes"]]} for p in found["pools"]],
+        "waters": [{"u": round(p["level"], 2), "p": dm(p["ring"]), "holes": [dm(h) for h in p["holes"]], **({"swim": True} if p.get("swim") else {})} for p in found["pools"]],
         "bridges": [{"p": dm(b["at"]), "way": unit(b["way"]), "w": int(round(b["wide"] * 10)), "s": round(b["s"], 1), "foot": bool(b["foot"])} for b in found["bridges"]],
         "tunnels": [[round(a, 1), round(b, 1)] for a, b in found["tunnels"]],
         "marks": [{"kind": m["kind"], "p": dm(m["at"]), "h": round(m["h"], 1), "size": round(m["size"], 1), "turn": round(m["turn"], 1)} for m in found["marks"]],
@@ -329,7 +359,7 @@ def look(found: dict, path: Path) -> None:
         a = ground[name][..., None] / 255
         image = (image * (1 - a) + np.array(colour) * a).astype(np.uint8)
     draw = lambda line, colour, closed=False, thick=1: cv2.polylines(image, [canvas.px(line)], closed, colour, thick, cv2.LINE_AA, sr.SHIFT)  # noqa: E731
-    tint = {"pit": (255, 0, 255), "shed": (170, 120, 90), "canopy": (240, 240, 240), "house": (80, 80, 200), "flats": (70, 120, 220), "office": (200, 160, 60), "stone": (120, 200, 220), "plain": (130, 130, 150)}
+    tint = {"pit": (255, 0, 255), "shed": (170, 120, 90), "canopy": (240, 240, 240), "house": (80, 80, 200), "flats": (70, 120, 220), "office": (200, 160, 60), "stone": (120, 200, 220), "plain": (130, 130, 150), "belle": (150, 230, 250), "decks": (250, 250, 250)}
     for block in found["blocks"]:
         cv2.fillPoly(image, [canvas.px(block["ring"])], tint[block["style"]], cv2.LINE_AA, sr.SHIFT)
     left = road.centre - road.normal * road.left[:, None]

@@ -140,8 +140,10 @@ export default async function GhostIndexPage() {
           </a>
           : gravel, barriers, permanent grandstands, buildings, water, bridges and tunnels are where they have drawn them. Where
           nobody has, mostly on street circuits, the barrier is at a typical distance and the stands are ours. So are the
-          adverts, the crowds, most of the trees, the parked cars and boats, the big screens, how each building looks,
-          and the floodlights.
+          adverts, the crowds, most of the trees, the parked cars and boats, the big screens, how each building looks
+          and how tall it is where nobody has measured it, and the floodlights. Monaco&apos;s best-known buildings are
+          corrected by hand, and its stands go roughly where the race puts them. All the teams share one body shape, with
+          their own paint; the names on the side of the halo that the onboard camera sees are our guess.
           The hills on the horizon are real.
         </p>
         <p className="mt-3">

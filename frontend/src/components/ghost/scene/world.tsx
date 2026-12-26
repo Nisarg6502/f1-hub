@@ -76,7 +76,7 @@ import { buildStands, footprint, mappedStands, raiseStands } from "./stands";
 import {
   bitMaterial, roofMaterial, screenMaterial, sphereMaterial, standMaterial, townMaterial, trimMaterial,
 } from "./structures";
-import { bankMaterial, countryMaterial, groundMaterial, landUniforms, vergeMaterial, waterMaterial } from "./surfaces";
+import { bankMaterial, countryMaterial, groundMaterial, landUniforms, poolMaterial, vergeMaterial, waterMaterial } from "./surfaces";
 import { crowdTexture, distanceTexture, gantryTexture, gritTexture, hoardingTexture } from "./textures";
 import { buildTown } from "./town";
 import { cardFor, STATURE, treeMaterials } from "./trees";
@@ -148,13 +148,16 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const what = around && new LandMap(around);
   const tunnels = tunnelsOf(map);
 
-  const town = map && buildTown(map, ground, { southern: mood.southern, downtown: mood.downtown });
+  const town = map && buildTown(map, ground, {
+    southern: mood.southern, downtown: mood.downtown, fronts: mood.fronts,
+    away: high ? (x, z) => Math.max(0, field.near(x, z).beyond) : undefined,
+  });
   const sphere = map?.marks.find((mark) => mark.kind === "sphere") ?? null;
   const houses = outlines(town?.blocks.map((block) => block.ring) ?? []);
   const pole = runtime.pole.player;
 
   const known = map ? mappedStands(map, field) : [];
-  const stands = known.length >= 3 && !street ? known
+  const stands = known.length >= 3 && (!street || map?.placed) ? known
     : [...known, ...raiseStands(road, field, pole, pitSide(road), what, houses).filter(({ front: [, , p] }) =>
       !p || known.every(({ front }) => front.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 45)))];
   const prints = stands.map((stand) => footprint(stand));
@@ -166,7 +169,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const pits = hasPits ? [] : placePits(road, field, ground, taken);
 
   const surface = buildSurface(road, ideal, pole);
-  const kerbs = buildKerbs(road);
+  const kerbs = buildKerbs(road, street);
   const verges = buildVerges(road);
   const skirts = buildSkirts(road, ground);
   const { faces: walls, tops } = buildBarriers(road, field);
@@ -236,6 +239,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
     boats: trimMaterial(uniforms, true),
     screen: screenMaterial(uniforms, board.texture),
     water: waterMaterial(uniforms, mood.water),
+    pool: poolMaterial(uniforms),
     bank: bankMaterial(uniforms, street ? "stone" : "earth", land),
     skirt: bankMaterial(uniforms, street ? "stone" : "grass", land),
     country: countryMaterial(uniforms, land, mood),
@@ -265,6 +269,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   add(crowd.people, materials.crowd, { catch: true, mirror: true });
   add(crowd.lights, materials.standLight, { mirror: true });
   add(water?.surface, materials.water, { catch: true });
+  add(water?.pools, materials.pool, { catch: true });
   add(water?.banks, materials.bank, { catch: true });
   add(country, materials.country, {});
   if (bridges && !bridges.empty) add(bridges.build(), materials.bit, { cast: true, catch: true, mirror: true });
@@ -382,8 +387,9 @@ function setWeather(gl: WebGLRenderer, scene: Scene, world: WorldData, runtime: 
   uniforms.uSheen.value = look.wet ? 0 : world.floodlit ? 0.42 : 0;
   scene.environment = world.sky.paint();
   gl.toneMappingExposure = look.exposure;
-  // A camera set for the sunlight lets the shadows go.
-  scene.environmentIntensity = 1 - 0.12 * look.day * (1 - look.wet);
+  // On a clear day about a fifth of the light comes from the sky, not the sun:
+  // what is in shadow is blue and dim, never black.
+  scene.environmentIntensity = 1 + 0.85 * look.day * (1 - look.wet);
   if (light) {
     light.color.setRGB(...look.sunLight);
     // Cloud lights from all round, so nothing throws an edge.

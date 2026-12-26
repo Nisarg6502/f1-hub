@@ -12,9 +12,9 @@ import { TOP, WALL } from "./town";
 import { BOARD_COLUMNS, BOARD_ROWS } from "./textures";
 
 const is = (part: number) => `(gPart > ${(part - 0.5).toFixed(1)} && gPart < ${(part + 0.5).toFixed(1)})`;
-const PARTS = "attribute vec2 aPart; flat varying vec2 vPart; varying vec2 vFace; varying vec3 vOut;";
-const PARTS_MAIN = "vPart = aPart; vFace = uv; vOut = normal;";
-const PARTS_HEAD = "flat varying vec2 vPart; varying vec2 vFace; varying vec3 vOut; vec2 gSlope; float gRough; float gMetal;";
+const PARTS = "attribute vec2 aPart; attribute vec3 aTint; flat varying vec2 vPart; flat varying vec3 vTint; varying vec2 vFace; varying vec3 vOut;";
+const PARTS_MAIN = "vPart = aPart; vTint = aTint; vFace = uv; vOut = normal;";
+const PARTS_HEAD = "flat varying vec2 vPart; flat varying vec3 vTint; varying vec2 vFace; varying vec3 vOut; vec2 gSlope; float gRough; float gMetal;";
 /** Tilt a wall by a slope along it and down it. */
 const LEAN = /* glsl */ `
   {
@@ -73,12 +73,13 @@ export function standMaterial(uniforms: WorldUniforms, seats: readonly string[])
 
 /** Building fronts: photographs, or plaster with shutters and balconies, or sheds. */
 export function townMaterial(
-  uniforms: WorldUniforms, sky: Texture, boards: Texture, look: { southern: boolean; neon: number },
+  uniforms: WorldUniforms, sky: Texture, boards: Texture, look: { southern: boolean; neon: number; fronts?: readonly string[] },
 ): MeshStandardMaterial {
   const { southern, neon } = look;
+  const riviera = Boolean(look.fronts);
   const sizes = art.fronts.map(({ across, up }) => `vec2(${across.toFixed(1)}, ${up.toFixed(1)})`).join(", ");
   return dress(new MeshStandardMaterial({ side: DoubleSide }), { ...uniforms, uSky: { value: sky } as IUniform<Texture>, uNeon: { value: neon }, uBoards: { value: boards } }, {
-    key: `town-${southern}`,
+    key: `town-${southern}-${riviera}`,
     glint: 0.4,
     vertexHead: PARTS,
     vertexMain: PARTS_MAIN,
@@ -149,6 +150,24 @@ export function townMaterial(
           }
         } else if (${is(WALL.canvas)}) {
           col = vec3(0.70, 0.70, 0.68) * (0.8 + 0.3 * slow); gRough = 0.7;
+        } else if (${is(WALL.rail)}) {
+          // The front of a balcony: iron bars, a white parapet, or glass.
+          float sort = fract(seed * 47.0);
+          float px = max(fwidth(vFace.x), 1e-4), far_ = smoothstep(0.03, 0.09, px);
+          if (sort < 0.5) {
+            float bar = max(1.0 - smoothstep(0.012, 0.012 + px, abs(fract(vFace.x / 0.13) - 0.5) * 0.13), step(0.93, vFace.y));
+            if (mix(bar, gHash(floor(gl_FragCoord.xy)) * 0.9, far_) < 0.5) discard;
+            col = sort < 0.25 ? vec3(0.03) : vec3(0.60); gRough = 0.5; gMetal = 0.3;
+          } else if (sort < 0.82) {
+            col = max(vTint, vec3(0.5)) * vec3(0.96, 0.93, 0.88) * (0.82 + 0.25 * slow); gRough = 0.85;
+            col *= 1.0 - 0.35 * step(0.18, vFace.y) * step(vFace.y, 0.8) * step(0.35, fract(vFace.x / 0.32)) * step(0.66, sort) * (1.0 - far_);
+          } else {
+            col = mix(vec3(0.10, 0.13, 0.14), vec3(0.6), step(0.95, vFace.y)); gRough = 0.08; gPane = 0.8;
+          }
+        } else if (${is(WALL.plain)} || ${is(WALL.slab)}) {
+          Skin s = ${skin("plaster", "p", "dx", "dy")};
+          col = s.tint * (vTint.r > 0.0 ? vTint : vec3(0.5, 0.48, 0.44)) * (0.74 + 0.36 * slow) * (0.86 + 0.24 * runs);
+          gSlope = s.slope * 0.5; gRough = 0.88;
         } else {
           // Rendered walls with real windows in them: a reveal, a sill, shutters
           // where the sun is hot, and a balcony on some of the floors.
@@ -159,28 +178,53 @@ export function townMaterial(
             ? "tone < 0.30 ? vec3(0.62, 0.50, 0.34) : tone < 0.52 ? vec3(0.66, 0.60, 0.50) : tone < 0.70 ? vec3(0.60, 0.40, 0.28) : tone < 0.86 ? vec3(0.68, 0.66, 0.62) : vec3(0.58, 0.46, 0.40)"
             : "tone < 0.40 ? vec3(0.56, 0.54, 0.50) : tone < 0.66 ? vec3(0.62, 0.58, 0.48) : tone < 0.86 ? vec3(0.42, 0.41, 0.40) : vec3(0.50, 0.40, 0.33)"};
           if (block) render = mix(render, vec3(0.40, 0.385, 0.36), 0.6);
+          if (vTint.r > 0.0) render = vTint;
+          bool belle = ${is(WALL.belle)}, decks = ${is(WALL.decks)};
           col = s.tint * render * (0.70 + 0.38 * slow) * (0.82 + 0.3 * runs);
           gSlope = s.slope * 0.8; gRough = 0.9;
-          vec2 size = vec2(2.7 + 1.3 * fract(seed * 5.1), 3.15);
+          vec2 size = belle ? vec2(3.5, 4.0) : decks ? vec2(1.7, 3.15) : vec2(2.7 + 1.3 * fract(seed * 5.1), 3.15);
           room = size;
           vec2 g = vec2(vFace.x, vFace.y - 0.4);
           cell = floor(g / size);
           vec2 f = g - cell * size;
           vec2 px = max(fwidth(g), 1e-4);
           detail = 1.0 - smoothstep(0.18, 0.9, max(px.x, px.y));
-          float shop = step(cell.y, 0.5) * step(0.5, fract(seed * 3.3));
+          float shop = step(cell.y, 0.5) * step(0.5, fract(seed * 3.3)) * (belle || decks ? 0.0 : 1.0);
           vec2 lo = mix(vec2(size.x * 0.5 - 0.62, 0.75), vec2(0.3, 0.1), shop), hi = mix(vec2(size.x * 0.5 + 0.62, 2.55), vec2(size.x - 0.3, 2.7), shop);
-          bool balcony = !block && fract(seed * 23.0) > 0.35 && shop < 0.5 && gHash(vec2(cell.x, seed * 40.0)) > 0.35;
+          ${riviera ? "if (!block && shop < 0.5) lo.y = 0.10;" : ""}
+          float arch = 0.0;
+          if (belle) {
+            // An arcade at the bottom, tall windows with a moulding above.
+            bool low_ = cell.y < 0.5;
+            lo = low_ ? vec2(0.62, 0.05) : vec2(1.08, 0.62); hi = low_ ? vec2(2.88, 3.25) : vec2(2.42, 3.25);
+            float r = (hi.x - lo.x) * 0.5;
+            vec2 round_ = vec2(f.x - 1.75, max(f.y - (hi.y - r), 0.0));
+            arch = low_ || cell.y > 1.5 && fract(seed * 13.0) > 0.5 ? step(r, length(round_)) * step(hi.y - r, f.y) : 0.0;
+          } else if (decks) { lo = vec2(0.05, 0.12); hi = vec2(1.65, 2.62); }
+          bool balcony = !block && !belle && !decks && fract(seed * 23.0) > 0.35 && shop < 0.5 && gHash(vec2(cell.x, seed * 40.0)) > 0.35;
           if (balcony) lo.y = 0.12;
           float upright = 1.0 - step(0.5, abs(vOut.y));
           float inside = step(0.0, cell.y) * upright;
-          float pane = boxOf(f, lo, hi, px) * inside;
+          float pane = boxOf(f, lo, hi, px) * inside * (1.0 - arch);
           float frame = boxOf(f, lo - 0.10, hi + 0.10, px) * inside - pane;
           col = mix(col, vec3(0.62, 0.61, 0.58), frame * 0.7 * detail);
+          if (belle) {
+            vec3 stone = render * 1.12 * (0.86 + 0.22 * slow);
+            // Pilasters, a cornice at every floor, a ledge over each window, balusters under it.
+            float edge = min(f.x, size.x - f.x);
+            float relief = max(max((1.0 - smoothstep(0.24, 0.24 + px.x, edge)), smoothstep(3.72, 3.72 + px.y, f.y)), boxOf(f, vec2(0.86, 3.34), vec2(2.64, 3.56), px)) * upright;
+            col = mix(col, stone, relief * (1.0 - pane));
+            float below = max(boxOf(f, vec2(0.86, 3.20), vec2(2.64, 3.34), px), smoothstep(3.60, 3.62, f.y) * (1.0 - smoothstep(3.70, 3.72, f.y))) * upright;
+            col *= 1.0 - 0.45 * below * detail;
+            float bal = boxOf(f, vec2(0.86, 0.06), vec2(2.64, 0.58), px) * step(0.5, cell.y) * upright;
+            col = mix(col, stone * mix(0.55 + 0.6 * step(0.42, abs(fract(f.x * 5.0) - 0.5) * 2.0), 0.9, 1.0 - detail), bal * 0.9);
+            // Cut stone at street level.
+            col *= 1.0 - 0.30 * detail * step(cell.y, 0.5) * step(0.0, cell.y) * (1.0 - pane) * (1.0 - smoothstep(0.03, 0.05 + px.y, fract(f.y / 0.52) * 0.52));
+          }
           // The top of the opening is in its own shadow.
           float shade = smoothstep(hi.y - 0.45, hi.y - 0.05, f.y) * pane;
           ${southern ? /* glsl */ `
-          float shut = max(boxOf(f, vec2(lo.x - 0.62, lo.y), vec2(lo.x - 0.08, hi.y), px), boxOf(f, vec2(hi.x + 0.08, lo.y), vec2(hi.x + 0.62, hi.y), px)) * inside * (1.0 - shop) * step(0.35, fract(seed * 41.0));
+          float shut = max(boxOf(f, vec2(lo.x - 0.62, lo.y), vec2(lo.x - 0.08, hi.y), px), boxOf(f, vec2(hi.x + 0.08, lo.y), vec2(hi.x + 0.62, hi.y), px)) * inside * (1.0 - shop) * step(0.35, fract(seed * 41.0)) * (belle || decks ? 0.0 : 1.0);
           vec3 shutter = fract(seed * 19.0) < 0.5 ? vec3(0.10, 0.20, 0.17) : fract(seed * 19.0) < 0.8 ? vec3(0.30, 0.34, 0.36) : vec3(0.26, 0.14, 0.09);
           col = mix(col, shutter * (0.75 + 0.35 * step(0.5, fract(f.y * 9.0))), shut * mix(0.8, 1.0, detail));` : ""}
           vec3 glass = mix(vec3(0.020, 0.025, 0.030), vec3(0.30, 0.28, 0.25), step(0.66, gHash(cell + seed * 29.0)) * 0.6) * (1.0 - 0.7 * shade);
@@ -189,13 +233,14 @@ export function townMaterial(
           gPane = pane * (1.0 - 0.6 * shade); gRough = mix(gRough, 0.12, pane);
           if (balcony) {
             // Slab, rail, and the shadow they throw on the wall below.
-            float slab = boxOf(f, vec2(size.x * 0.5 - 1.15, -0.05), vec2(size.x * 0.5 + 1.15, 0.14), px) * inside;
-            float rail = boxOf(f, vec2(size.x * 0.5 - 1.15, 0.14), vec2(size.x * 0.5 + 1.15, 1.10), px) * inside;
+            float painted = ${is(WALL.terraced)} ? 1.0 - detail : 1.0;
+            float slab = painted * boxOf(f, vec2(size.x * 0.5 - 1.15, -0.05), vec2(size.x * 0.5 + 1.15, 0.14), px) * inside;
+            float rail = painted * boxOf(f, vec2(size.x * 0.5 - 1.15, 0.14), vec2(size.x * 0.5 + 1.15, 1.10), px) * inside;
             float bars = mix(step(0.55, fract(f.x * 8.0)), 0.45, 1.0 - detail);
             col = mix(col, vec3(0.045), rail * bars * 0.85);
             gPane *= 1.0 - rail * bars * 0.85;
             col = mix(col, vec3(0.60, 0.58, 0.54), slab);
-            float under = boxOf(f, vec2(size.x * 0.5 - 1.15, size.y - 0.75), vec2(size.x * 0.5 + 1.15, size.y - 0.02), px) * inside;
+            float under = painted * boxOf(f, vec2(size.x * 0.5 - 1.15, size.y - 0.75), vec2(size.x * 0.5 + 1.15, size.y - 0.02), px) * inside;
             col *= 1.0 - 0.42 * under * uDay;
           }
           // A string course at each floor, and dirt where the street splashes up.
@@ -287,21 +332,21 @@ export function roofMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
         Skin s;
         if (${is(TOP.tiles)}) {
           s = ${skin("tiles", "p", "dx", "dy")};
-          diffuseColor.rgb = s.tint * mix(vec3(0.30, 0.125, 0.060), vec3(0.40, 0.20, 0.11), fract(seed * 9.0)) * (0.72 + 0.45 * slow);
+          diffuseColor.rgb = s.tint * (vTint.r > 0.0 ? vTint * 1.1 : mix(vec3(0.30, 0.125, 0.060), vec3(0.40, 0.20, 0.11), fract(seed * 9.0))) * (0.72 + 0.45 * slow);
         } else if (${is(TOP.slate)}) {
           s = ${skin("tiles", "p", "dx", "dy", { scale: 0.8 })};
-          diffuseColor.rgb = vec3(dot(s.tint, vec3(0.33))) * vec3(0.115, 0.118, 0.125) * (0.72 + 0.45 * slow);
+          diffuseColor.rgb = vec3(dot(s.tint, vec3(0.33))) * (vTint.r > 0.0 ? vTint : vec3(0.115, 0.118, 0.125)) * (0.72 + 0.45 * slow);
         } else if (${is(TOP.sheet)} || ${is(TOP.plant)}) {
           s = ${skin("sheet", "p", "dx", "dy", { flat: true, scale: 1.3 })};
           diffuseColor.rgb = s.tint * mix(vec3(0.30, 0.31, 0.32), vec3(0.50, 0.50, 0.48), fract(seed * 7.0)) * (0.65 + 0.55 * slow) * (${is(TOP.plant)} ? 0.62 : 1.0);
           gMetal = 0.2;
         } else if (${is(TOP.canvas)} || ${is(TOP.dome)}) {
           s = ${skin("plaster", "p", "dx", "dy")};
-          diffuseColor.rgb = vec3(0.68, 0.68, 0.66) * (0.78 + 0.3 * slow);
+          diffuseColor.rgb = (vTint.r > 0.0 ? vTint : vec3(0.68, 0.68, 0.66)) * (0.78 + 0.3 * slow);
         } else {
           // Felt and gravel, with puddle stains.
           s = ${skin("gravel", "p", "dx", "dy", { scale: 1.4 })};
-          vec3 felt = mix(vec3(0.20, 0.195, 0.185), vec3(0.36, 0.35, 0.33), fract(seed * 11.0));
+          vec3 felt = vTint.r > 0.0 ? vTint * mix(0.75, 1.15, fract(seed * 11.0)) : mix(vec3(0.20, 0.195, 0.185), vec3(0.36, 0.35, 0.33), fract(seed * 11.0));
           diffuseColor.rgb = mix(vec3(1.0), s.tint, 0.5) * felt * (0.62 + 0.62 * slow) * (1.0 - 0.25 * smoothstep(0.56, 0.66, texture2D(uGrit, vWorld.xz / 41.0).g));
         }
         gSlope = s.slope; gRough = max(s.rough, 0.5);

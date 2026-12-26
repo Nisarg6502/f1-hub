@@ -59,6 +59,9 @@ export interface AirUniforms {
   uLamps: IUniform<Vector4[]>;
   /** How many of them to bother with. */
   uLampCount: IUniform<number>;
+  /** What is round the car being watched, in all directions, and whether it is known. */
+  uProbe: IUniform<Texture | null>;
+  uProbeOn: IUniform<number>;
 }
 
 export function createAirUniforms(): AirUniforms {
@@ -78,6 +81,8 @@ export function createAirUniforms(): AirUniforms {
     uLampsOn: { value: 0 },
     uLamps: { value: Array.from({ length: LAMPS }, () => new Vector4(0, -100, 0, 0)) },
     uLampCount: { value: LAMPS },
+    uProbe: { value: null },
+    uProbeOn: { value: 0 },
   };
 }
 
@@ -178,6 +183,8 @@ interface Dressing {
   emissive?: string;
   /** After the material struct is filled in, before any light. */
   material?: string;
+  /** Once the light from all round is known, before it lands on anything. */
+  around?: string;
   /** After all light has been added up. */
   shade?: string;
   /** On the way out, before the air. */
@@ -236,9 +243,12 @@ export function dress<M extends MeshStandardMaterial>(material: M, uniforms: Rec
       }
       #endif`);
     }
+    if (parts.around) swap("fragmentShader", "lights_fragment_maps", parts.around);
     // Through cloud the sun is a direction light mostly comes from, not a disc
     // to see in a puddle. Lamps are only ever lit when that is not the light.
     swap("fragmentShader", "aomap_fragment", /* glsl */ `
+      // Shade is blue, but every lit wall across the street takes some of that out of it.
+      reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.05, 1.0, 0.90), uDay * (1.0 - smoothstep(0.5, 0.9, uCloud)));
       if (uLampsOn <= 0.0) reflectedLight.directSpecular *= 1.0 - 0.96 * smoothstep(0.6, 0.95, uCloud);
       ${parts.glint === undefined ? "" : `reflectedLight.directSpecular *= mix(${parts.glint.toFixed(2)}, 1.0, uWet);`}
       ${parts.shade ?? ""}`);
