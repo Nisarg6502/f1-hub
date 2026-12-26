@@ -140,7 +140,8 @@ export default async function GhostIndexPage() {
           </a>
           : gravel, barriers, permanent grandstands, buildings, water, bridges and tunnels are where they have drawn them. Where
           nobody has, mostly on street circuits, the barrier is at a typical distance and the stands are ours. So are the
-          adverts, the crowds, the parked cars and boats, the big screens, how each building looks, and the floodlights.
+          adverts, the crowds, most of the trees, the parked cars and boats, the big screens, how each building looks,
+          and the floodlights.
           The hills on the horizon are real.
         </p>
         <p className="mt-3">

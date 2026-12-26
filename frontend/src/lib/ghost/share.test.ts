@@ -27,6 +27,40 @@ function setUp(name: string) {
 }
 
 describe("a lap in a link", () => {
+  /** The same lap with a trip into the gravel, `metres` from the middle of the road, for a kilometre. */
+  const astray = (name: string, metres: number) => {
+    const { payload, context, tag } = setUp(name);
+    const lap = payload.laps[payload.laps.length - 1];
+    const wide = { ...lap, lat_cm: lap.lat_cm.map((lat, i) => (lap.s_dm[i] > 10_000 && lap.s_dm[i] < 20_000 ? metres * 100 : lat)) };
+    const player = new LapPlayer(wide, payload.dt, payload.track.length_m, payload.gearRatios);
+    const at = (text: string) => {
+      const back = decodeGhost(text, context)!;
+      const again = new LapPlayer(back.lap, payload.dt, payload.track.length_m, payload.gearRatios);
+      return again.lateralAt(again.timeAt(1500));
+    };
+    return { text: encodeGhost(tag, player, context.pole)!, at };
+  };
+
+  it("takes the whole run-off with it, not only the road", () => {
+    for (const metres of [-38, -14, 9, 26]) {
+      const { text, at } = astray(rounds[0], metres);
+      expect(Math.abs(at(text) - metres)).toBeLessThan(0.7);
+    }
+  });
+
+  it("still opens a link from before, and reads it the old way", () => {
+    const { text, at } = astray(rounds[0], 42);
+    const bytes = Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
+    expect(bytes[0]).toBe(2);
+    bytes[0] = 1;
+    let sum = 0x5a;
+    for (let k = 0; k < bytes.length - 1; k += 1) sum = (((sum << 1) | (sum >> 7)) & 255) ^ bytes[k];
+    bytes[bytes.length - 1] = sum & 255;
+    const old = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    // The first version counted in steps of ten centimetres all the way, to 12.7 m.
+    expect(at(old)).toBeCloseTo(12.7, 1);
+  });
+
   it.each(rounds)("survives the trip: %s", (name) => {
     const { payload, context, slowest, tag } = setUp(name);
     const text = encodeGhost(tag, slowest, context.pole)!;

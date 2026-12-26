@@ -52,7 +52,7 @@ import {
   seedOf,
   Skyline,
 } from "./build";
-import { buildCountry, buildVerges, buildWater, Ground, LandMap } from "./ground";
+import { buildCountry, buildSkirts, buildVerges, buildWater, Ground, LandMap } from "./ground";
 import {
   createWorldUniforms,
   crowdMaterial,
@@ -121,7 +121,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const skins = createSkins(gl, art);
   const uniforms = createWorldUniforms(air, skins, road.length, runtime.pole.color, new Matrix4());
   uniforms.uBrakeRate.value = 30 * Math.sqrt(runtime.spec.grip);
-  const sky = new Sky(gl, air, seed, high ? 4096 : 2048);
+  const sky = new Sky(gl, air, seed, high ? 4096 : 2048, map === null);
 
   const textures = {
     grit: gritTexture(512),
@@ -168,6 +168,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const surface = buildSurface(road, ideal, pole);
   const kerbs = buildKerbs(road);
   const verges = buildVerges(road);
+  const skirts = buildSkirts(road, ground);
   const { faces: walls, tops } = buildBarriers(road, field);
   const cushions = buildCushions(road, field, pole);
   const slab = buildSlabSides(road);
@@ -235,7 +236,8 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
     boats: trimMaterial(uniforms, true),
     screen: screenMaterial(uniforms, board.texture),
     water: waterMaterial(uniforms, mood.water),
-    bank: bankMaterial(uniforms, !street, land),
+    bank: bankMaterial(uniforms, street ? "stone" : "earth", land),
+    skirt: bankMaterial(uniforms, street ? "stone" : "grass", land),
     country: countryMaterial(uniforms, land, mood),
     board: signMaterial(uniforms, textures.distance, 0.25),
     gantrySign: signMaterial(uniforms, textures.gantry, 0.9),
@@ -346,10 +348,10 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const heads = masts.map((mast) => new Vector3(...MAST_HEAD).applyMatrix4(mast.matrix));
 
   return {
-    air, uniforms, sky, ground, shots, surface, kerbs, verges, walls, tops, cushions, fences, slab, materials, meshes, still, textures,
+    air, uniforms, sky, ground, shots, surface, kerbs, verges, skirts, walls, tops, cushions, fences, slab, materials, meshes, still, textures,
     heads, floodlit, high, tunnels, board, haze: 0,
     dispose() {
-      [surface, ...kerbs, ...verges, ...walls, ...tops, ...cushions, ...fences, ...slab, ground.geometry].forEach((geometry) => geometry.dispose());
+      [surface, ...kerbs, ...verges, ...skirts, ...walls, ...tops, ...cushions, ...fences, ...slab, ground.geometry].forEach((geometry) => geometry.dispose());
       still.forEach((mesh) => mesh.geometry.dispose());
       meshes.forEach((mesh) => {
         mesh.geometry.dispose();
@@ -456,6 +458,7 @@ export default function World({
   const strips: [BufferGeometry[], Material, { cast?: boolean; mirror?: boolean; order?: number }][] = [
     [[world.ground.geometry], materials.ground, {}],
     [world.verges, materials.verge, {}],
+    [world.skirts, materials.skirt, {}],
     [[world.surface], materials.road, {}],
     [world.slab, materials.slab, {}],
     [world.kerbs, materials.kerb, {}],

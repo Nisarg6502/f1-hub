@@ -427,7 +427,7 @@ export function sphereMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
         vec3 seen = mix(fire, sea, smoothstep(0.45, 0.55, abs(show - 0.5) * 2.0));
         // Up close it is a grid of pucks.
         vec2 puck = vec2(atan(n.z, n.x) * 120.0, asin(clamp(n.y, -1.0, 1.0)) * 120.0);
-        float dots = mix(smoothstep(0.48, 0.30, length(fract(puck) - 0.5)) * 1.9, 0.55, smoothstep(0.2, 0.6, length(fwidth(puck))));
+        float dots = mix((1.0 - smoothstep(0.30, 0.48, length(fract(puck) - 0.5))) * 1.9, 0.55, smoothstep(0.2, 0.6, length(fwidth(puck))));
         totalEmissiveRadiance += seen * dots * mix(2.6, 1.1, uDay) * (1.0 - 0.9 * uMap);
       }`,
     lamps: false,

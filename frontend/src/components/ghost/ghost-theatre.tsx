@@ -63,13 +63,14 @@ export default function GhostTheatre({ season, entry }: { season: number; entry:
     (async () => {
       try {
         // Asked for before anything else: they are the same for every circuit.
-        const pictures = loadGhostArt(window.matchMedia(COARSE).matches ? 512 : 1024);
+        const small = window.matchMedia(COARSE).matches;
+        const pictures = loadGhostArt(small ? 512 : 1024);
         const response = await fetch(ghostUrl(season, round), { signal: stop.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const payload = (await response.json()) as GhostPayload;
         // The cars should have their paint on by the time they are seen.
         for (const lap of payload.laps) void fetchKit(lap.team)?.catch(() => undefined);
-        const [around, art] = await Promise.all([loadGhostWorld(payload), pictures]);
+        const [around, art] = await Promise.all([loadGhostWorld(payload, small), pictures]);
         if (stop.signal.aborted) return;
         const runtime = new GhostRuntime(payload);
         const context = contextOf(runtime);

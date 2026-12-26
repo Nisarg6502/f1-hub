@@ -201,7 +201,7 @@ export function buildStands(stands: readonly Stand[], ground: Ground, seed: () =
       }
     }
   });
-  return { frame: frame.build(), people: people.build(), lights: lights.build(), any: !frame.empty };
+  return { frame: frame.build(), people: people.build(), lights: lights.build() };
 }
 
 /** Its footprint, and as far in front as it needs to see, for anything that has to keep out of the way. */

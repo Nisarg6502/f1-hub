@@ -281,8 +281,19 @@ export class Road {
     out.ny = rz * tx - rx * tz;
     out.nz = rx * ty - ry * tx;
     out.x = at(this.center, 0) + rx * lat;
-    out.y = at(this.center, 1) + ry * lat;
+    out.y = at(this.center, 1) + this.rise(i, lat) * (1 - u) + this.rise(j, lat) * u;
     out.z = at(this.center, 2) + rz * lat;
+    // Out where the banking has laid itself down, so does whatever is standing there.
+    const beyond = Math.abs(lat) - (lat > 0 ? this.halfRight[i] : this.halfLeft[i]);
+    if (beyond > 1 && ry !== 0) {
+      const level = Math.hypot(rx, rz), left = ry * Math.exp((1 - beyond) / 5);
+      const flat = Math.sqrt(Math.max(0, 1 - left * left)) / (level || 1);
+      rx *= flat; rz *= flat; ry = left;
+      out.rx = rx; out.ry = ry; out.rz = rz;
+      out.nx = ry * tz - rz * ty;
+      out.ny = rz * tx - rx * tz;
+      out.nz = rx * ty - ry * tx;
+    }
     return out;
   }
 

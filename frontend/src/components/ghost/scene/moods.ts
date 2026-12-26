@@ -15,6 +15,8 @@ export interface Land {
   trees: string;
   /** 1 where unmapped ground is pavement rather than grass. */
   urban: number;
+  /** Unmapped ground is sand. */
+  sandy?: boolean;
 }
 
 /** What grows and what is painted at a circuit. The light comes from the data. */
@@ -54,7 +56,7 @@ const DRY: Mood = {
   trees: ["olive", "gum", "oak", "olive"], wooded: 0.35, southern: true, bare: 0.3,
 };
 const DESERT: Mood = {
-  ...PARK, land: { lawn: "#6e743f", dry: "#c0a372", meadow: "#c2a474", gravel: "#cfb283", soil: "#a88a5e", trees: "#5d6238", urban: 0 },
+  ...PARK, land: { lawn: "#6e743f", dry: "#c0a372", meadow: "#c2a474", gravel: "#cfb283", soil: "#a88a5e", trees: "#5d6238", urban: 0, sandy: true },
   trees: ["palm"], wooded: 0.02, kerbs: ["#1f56ad", "#e4e2dc"], bare: 0.5, built: 0.15, water: "#0b2c33",
 };
 const TROPIC: Mood = {
@@ -74,7 +76,7 @@ const BY_CIRCUIT: Record<string, Mood> = {
   silverstone: { ...PARK, wooded: 0.3, built: 0.08 },
   losail: { ...DESERT, paint: ["#1d6f86", "#2e93a5"] },
   yas_marina: { ...DESERT, land: { ...DESERT.land, lawn: "#5f7539" }, paint: ["#1d63a8", "#2a86bd"], built: 0.35, downtown: true, neon: 0.6 },
-  vegas: { ...CITY, land: { ...DESERT.land, urban: 1, meadow: "#a08a68" }, trees: ["palm"], wooded: 0.02, bare: 0.9, built: 0.75, neon: 1 },
+  vegas: { ...CITY, land: { ...DESERT.land, urban: 1, sandy: false, meadow: "#a08a68" }, trees: ["palm"], wooded: 0.02, bare: 0.9, built: 0.75, neon: 1 },
   americas: { ...DRY, southern: false, kerbs: ["#b3141b", "#24479c"], paint: ["#a81e26", "#24479c"], bare: 0, built: 0.12 },
   zandvoort: { ...DRY, land: { ...DRY.land, lawn: "#6f7644", meadow: "#958d60", gravel: "#c8b48b" }, southern: false, kerbs: ["#d0641a", "#e4e2dc"], wooded: 0.12, built: 0.3, bare: 0, water: "#1c2c30", trees: ["gum", "olive", "bush"] },
   madring: { ...DRY, land: { ...DRY.land, urban: 0.0 }, built: 0.6, kerbs: ["#b3141b", "#e9c23a"] },

@@ -30,6 +30,7 @@ export function landUniforms(land: Land, map: GhostSurroundings | null, a: Textu
     uStones: { value: new Color(land.gravel) },
     uSoil: { value: new Color(land.soil) },
     uUrban: { value: land.urban },
+    uSandy: { value: land.sandy ? 1 : 0 },
     uTrees: { value: new Color(land.trees) },
   };
 }
@@ -41,13 +42,14 @@ const SOIL = /* glsl */ `
   uniform vec4 uLandBox;
   uniform float uMapped;
   uniform float uUrban;
+  uniform float uSandy;
   uniform vec3 uLawn;
   uniform vec3 uDry;
   uniform vec3 uMeadow;
   uniform vec3 uStones;
   uniform vec3 uSoil;
   uniform vec3 uTrees;
-  struct Soil { vec3 col; vec2 slope; float rough; float hard; float water; float loose; };
+  struct Soil { vec3 col; vec2 slope; float rough; float hard; float water; };
   float edgeOf(float v, float soft) { return smoothstep(0.5 - soft, 0.5 + soft, v); }
   void lay(inout Soil s, Skin with, vec3 colour, float bump, float hard, float share) {
     s.col = mix(s.col, with.tint * colour, share);
@@ -75,7 +77,7 @@ const SOIL = /* glsl */ `
     float grass = max(edgeOf(b.r + ragged * 0.3, 0.15), 1.0 - uUrban);
     float paving = edgeOf(b.b, 0.15);
     float covered = max(max(gravel, tarmac), 0.0);
-    Soil s = Soil(vec3(0.0), vec2(0.0), 0.95, 0.0, a.b, gravel);
+    Soil s = Soil(vec3(0.0), vec2(0.0), 0.95, 0.0, a.b);
 
     if (covered < 0.99) {
       if (grass > 0.01 && wood < 0.99) {
@@ -90,6 +92,11 @@ const SOIL = /* glsl */ `
         green = mix(green, uDry * 0.8, 0.45 * smoothstep(0.60, 0.80, tuft.g * 0.7 + fine.g * 0.4));
         if (rank < 0.99) lay(s, ${skin("lawn", "p", "dx", "dy")}, green, 1.1, 0.0, 1.0);
         if (rank > 0.01) lay(s, ${skin("meadow", "p", "dx", "dy")}, green, 1.3, 0.0, rank);
+      }
+      if (uSandy > 0.5) {
+        // Desert, wherever nobody is watering it.
+        float bare = 1.0 - edgeOf(b.r + ragged * 0.3, 0.15);
+        if (bare > 0.01) lay(s, ${skin("sand", "p", "dx", "dy")}, uDry * mix(0.80, 1.16, slow) * (0.86 + 0.28 * fine.r), 1.0, 0.0, bare);
       }
       if (grass < 0.99) {
         // In a town, whatever nobody has mapped is pavement or yard.
@@ -126,6 +133,11 @@ const SOIL = /* glsl */ `
     if (tarmac > 0.01) {
       lay(s, ${skin("worn", "p", "dx", "dy")}, mix(vec3(0.088, 0.087, 0.085), vec3(0.150, 0.146, 0.138), slow * 0.7 + slower * 0.3), 0.6, 1.0, tarmac);
     }
+    // Too narrow to pour: a stream is dark, wet and shiny, and so is the edge of a lake.
+    float damp = smoothstep(0.18, 0.34, a.b);
+    s.col = mix(s.col, vec3(0.018, 0.024, 0.021), damp * 0.9);
+    s.rough = mix(s.rough, 0.12, damp);
+    s.slope *= 1.0 - 0.75 * damp;
     return s;
   }
 `;
@@ -148,7 +160,7 @@ export function groundMaterial(uniforms: WorldUniforms, land: LandUniforms, reli
       {
         gSoil = soilAt(vWorld.xz, vWild, sin(vWorld.x * 0.55 + vWorld.z * 0.32), 1.0 - normalize(vUpward).y, 0.0);
         // The lake is drawn lower down, with a bank to it.
-        if (gSoil.water > 0.5) discard;
+        if (gSoil.water > 0.62) discard;
         ${WET_SOIL}
         diffuseColor.rgb = gSoil.col;
       }`,
@@ -241,16 +253,20 @@ export function waterMaterial(uniforms: WorldUniforms, colour: string): MeshStan
   });
 }
 
-/** Stone and concrete down to the water. */
-export function bankMaterial(uniforms: WorldUniforms, natural: boolean, land: LandUniforms): MeshStandardMaterial {
-  return dress(new MeshStandardMaterial({ side: DoubleSide }), { ...uniforms, uSoil: land.uSoil }, {
-    key: `bank-${natural}`,
-    head: `${GRIT}\n${SKIN}\nuniform vec3 uSoil; Skin gSkin;`,
+/** What holds up an edge: a quay, bare earth down to a lake, or a grass bank. */
+export function bankMaterial(uniforms: WorldUniforms, kind: "stone" | "earth" | "grass", land: LandUniforms): MeshStandardMaterial {
+  const surface = { stone: "concrete", earth: "litter", grass: "meadow" } as const;
+  const colour = { stone: "vec3(0.30, 0.285, 0.26)", earth: "mix(uSoil, uMeadow, 0.45) * 0.8", grass: "uMeadow * mix(0.7, 1.15, slow)" };
+  return dress(new MeshStandardMaterial({ side: DoubleSide }), { ...uniforms, uSoil: land.uSoil, uMeadow: land.uMeadow }, {
+    key: `bank-${kind}`,
+    glint: 0.1,
+    head: `${GRIT}\n${SKIN}\nuniform vec3 uSoil; uniform vec3 uMeadow; Skin gSkin;`,
     colour: /* glsl */ `
       {
         vec2 p = vec2(vWorld.x + vWorld.z, -vWorld.y);
-        gSkin = ${natural ? skin("litter", "p", "dFdx(p)", "dFdy(p)") : skin("concrete", "p", "dFdx(p)", "dFdy(p)")};
-        diffuseColor.rgb = gSkin.tint * ${natural ? "uSoil" : "vec3(0.30, 0.285, 0.26)"};
+        float slow = texture2D(uGrit, p / 17.0).g;
+        gSkin = ${skin(surface[kind], "p", "dFdx(p)", "dFdy(p)")};
+        diffuseColor.rgb = gSkin.tint * ${colour[kind]};
       }`,
     rough: "roughnessFactor = mix(gSkin.rough, 0.4, uWet);",
     out: DIM,

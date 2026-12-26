@@ -263,6 +263,8 @@ const SKY = /* glsl */ `
   uniform float uSeed;
   /** 1 when drawn for things to reflect, where the trackside matters. */
   uniform float uMirror;
+  /** 1 to make up some hills, for a circuit whose own are not known. */
+  uniform float uHills;
 
   /**
    * How many layers of noise. A uniform only so that the compiler has to keep
@@ -323,8 +325,10 @@ const SKY = /* glsl */ `
     vec3 air = airColour(normalize(vec3(dir.x, 0.02, dir.z)));
     vec3 land = vec3(0.045, 0.062, 0.035) * (uBounce * 2.0 + uSunLight * 0.12);
     float edge = 0.0016;
-    sky = mix(mix(land, air, 0.80 + 0.18 * uCloud), sky, smoothstep(far - edge, far + edge, dir.y));
-    sky = mix(mix(land, air, 0.52 + 0.40 * smoothstep(0.6, 1.0, uCloud)), sky, smoothstep(near - edge, near + edge, dir.y));
+    if (uHills > 0.5 || uMirror > 0.5) {
+      sky = mix(mix(land, air, 0.80 + 0.18 * uCloud), sky, smoothstep(far - edge, far + edge, dir.y));
+      sky = mix(mix(land, air, 0.52 + 0.40 * smoothstep(0.6, 1.0, uCloud)), sky, smoothstep(near - edge, near + edge, dir.y));
+    }
 
     if (uMirror > 0.5) {
       // What stands beside a circuit, for the paint to pick up: a dark line of
@@ -369,11 +373,11 @@ export class Sky {
   private readonly quad: Mesh;
   private readonly generator: PMREMGenerator;
 
-  constructor(private readonly gl: WebGLRenderer, uniforms: AirUniforms, seed: number, width: number) {
+  constructor(private readonly gl: WebGLRenderer, uniforms: AirUniforms, seed: number, width: number, hills: boolean) {
     this.backdrop = skyTarget(width, width / 2, true);
     this.mirror = skyTarget(512, 256, false);
     this.material = new ShaderMaterial({
-      uniforms: { ...uniforms, uSeed: { value: (seed % 997) / 61 }, uMirror: { value: 0 }, uLayers: { value: 6 } },
+      uniforms: { ...uniforms, uSeed: { value: (seed % 997) / 61 }, uMirror: { value: 0 }, uHills: { value: hills ? 1 : 0 }, uLayers: { value: 6 } },
       vertexShader: FULL, fragmentShader: SKY, depthTest: false, depthWrite: false,
     });
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.material);

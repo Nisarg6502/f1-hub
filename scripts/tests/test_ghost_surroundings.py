@@ -173,6 +173,41 @@ class Surroundings(unittest.TestCase):
         wall, _, _ = self.walls()
         np.testing.assert_allclose(wall[-1], 14.0, atol=0.7)
 
+    def test_stretches_side_by_side_share_the_run_off(self) -> None:
+        # Two 600 m straights, 40 m apart, with a hairpin at each end.
+        step = 4.0
+        along = np.arange(-300, 300, step)
+        turn = np.arange(0, math.pi, step / 20)
+        ends = lambda x, way: np.stack([x + way * 20 * np.sin(turn), way * 20 * np.cos(turn)], axis=1)  # noqa: E731
+        centre = np.vstack([np.stack([along, np.full(len(along), 20.0)], axis=1), ends(300, 1), np.stack([along[::-1], np.full(len(along), -20.0)], axis=1), ends(-300, -1)])
+        half = np.full(len(centre), 6.0)
+        road = sr.Road(centre, half, half, np.zeros(len(centre)), step)
+        wall = {-1: np.full(len(centre), 30.0), 1: np.full(len(centre), 30.0)}
+        sr._give_way(road, wall, 2.6)
+        middle = np.abs(centre[:, 0]) < 200
+        # 28 m of ground between them, and a wall each.
+        self.assertLess(wall[1][middle].max(), 14.0)
+        self.assertGreater(wall[1][middle].min(), 11.0)
+        np.testing.assert_allclose(wall[-1][middle], 30.0)
+        # A bridge over the top is not run-off.
+        above = sr.Road(centre, half, half, np.where(centre[:, 1] > 0, 8.0, 0.0), step)
+        wall = {-1: np.full(len(centre), 30.0), 1: np.full(len(centre), 30.0)}
+        sr._give_way(above, wall, 2.6)
+        self.assertGreater(wall[1][np.abs(centre[:, 0]) < 100].min(), 29.0)
+
+    def test_lakes_are_poured_and_streams_are_painted(self) -> None:
+        self.map.box(-150, -100, 120, 90, natural="water")
+        self.map.way([[-350, 200], [100, 230]], waterway="stream")
+        _, _, ground = self.ready()
+        bodies, water = sr.water_bodies(ground["water"], self.canvas, lambda points: np.zeros(len(points)), self.road)
+        self.assertEqual(len(bodies), 1)
+        self.assertEqual(self.canvas.at(water, np.array([[-90.0, -50.0]]))[0], 255)
+        stream = self.canvas.at(water, np.array([[-125.0, 215.0]]))[0]
+        self.assertTrue(0 < stream <= sr.PAINTED)
+        # Below the level the page cuts a hole at, everywhere no water was poured.
+        far = np.hypot(*(np.stack(np.meshgrid(np.arange(water.shape[1]), np.arange(water.shape[0])), axis=-1) * sr.RES_M - [330, 470]).transpose(2, 0, 1)) > 140
+        self.assertLessEqual(water[far].max(), sr.PAINTED)
+
     def test_cars_park_inside_the_car_park(self) -> None:
         self.map.box(340, -50, 60, 100, amenity="parking")
         _, areas, _ = self.ready()

@@ -2,9 +2,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { RoadField } from "@/components/ghost/scene/build";
+import { Ground } from "@/components/ghost/scene/ground";
 import { calibrate, autopilot, settleGear, spawn, step, type DriveWorld } from "./physics";
 import { LapPlayer } from "./lap";
-import { Road, STREET_CIRCUITS } from "./road";
+import { emptyPose, Road, STREET_CIRCUITS } from "./road";
 import type { GhostSurroundings } from "./surroundings";
 import type { GhostPayload } from "./types";
 
@@ -42,6 +44,34 @@ describe.each(rounds.map((payload) => [payload.circuitId, payload] as const))("%
           const away = Math.hypot(road.center[i * 3] - x, road.center[i * 3 + 2] - z);
           if (away < 5) throw new Error(`${id}: a building stands ${away.toFixed(1)} m from the middle of the road at ${Math.round(i * road.spacing)} m`);
         }
+      }
+    }
+  });
+
+  it("lies under its own run-off, right out to the barrier", () => {
+    const map = JSON.parse(readFileSync(join(PUBLIC, "world", `${id}.json`), "utf8")) as GhostSurroundings;
+    const ground = new Ground(road, new RoadField(road), map);
+    let worst = -Infinity, where = "";
+    for (let i = 0; i < road.count; i += 3) {
+      for (const side of [-1, 1]) {
+        const reach = side === 1 ? road.halfRight[i] + road.wallRight[i] : road.halfLeft[i] + road.wallLeft[i];
+        for (let lat = 0; lat <= reach; lat += 2) {
+          const x = road.center[i * 3] + road.right[i * 3] * lat * side, z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat * side;
+          const over = ground.heightAt(x, z) - (road.center[i * 3 + 1] + road.rise(i, lat * side));
+          if (over > worst) { worst = over; where = `${Math.round(i * road.spacing)} m, ${Math.round(lat * side)} m across`; }
+        }
+      }
+    }
+    expect(worst, where).toBeLessThan(0.05);
+  });
+
+  it("puts a car that has gone off at the same height live and in the replay", () => {
+    const pose = emptyPose();
+    for (let i = 0; i < road.count; i += 11) {
+      for (const lat of [-road.halfLeft[i] - road.wallLeft[i], -3, 0, 4, road.halfRight[i] + road.wallRight[i]]) {
+        road.pose(i * road.spacing + 1e-4, lat, pose);
+        expect(Math.abs(pose.y - road.center[i * 3 + 1] - road.rise(i, lat))).toBeLessThan(0.02);
+        expect(Math.hypot(pose.nx, pose.ny, pose.nz)).toBeCloseTo(1, 1);
       }
     }
   });

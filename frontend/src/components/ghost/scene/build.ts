@@ -363,8 +363,9 @@ export function buildCushions(road: Road, field: RoadField, pole: LapPlayer): Bu
     const clear = clearance(road, field, side);
     const lat = (i: number, less: number) => side * (half[i] + wall[i] - less);
     const keep = (i: number) => clear[i] === 1 && wanted[side][i] === 1 && wall[i] > 2.4;
-    const front = buildStrip(road, (i) => beside(road, i, lat(i, 1.0), -0.3), (i) => beside(road, i, lat(i, 1.0), 1.14), keep, 1, () => [1.44, side]);
-    const top = buildStrip(road, (i) => beside(road, i, lat(i, 1.0), 1.14), (i) => beside(road, i, lat(i, 0), 1.14), keep, 1, () => [1.0, side * 2]);
+    // Their face is where the car stops, so the blocks go back over the wall.
+    const front = buildStrip(road, (i) => beside(road, i, lat(i, 0.04), -0.3), (i) => beside(road, i, lat(i, 0.04), 1.14), keep, 1, () => [1.44, side]);
+    const top = buildStrip(road, (i) => beside(road, i, lat(i, 0.04), 1.14), (i) => beside(road, i, lat(i, -0.9), 1.14), keep, 1, () => [0.94, side * 2]);
     const both = mergeGeometries([front, top]);
     front.dispose();
     top.dispose();

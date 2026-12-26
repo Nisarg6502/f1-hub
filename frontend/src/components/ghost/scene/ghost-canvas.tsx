@@ -206,7 +206,7 @@ export default function GhostCanvas({
     <Canvas
       shadows
       dpr={[Math.min(1, dpr), dpr]}
-      camera={{ fov: 50, near: 0.25, far: 9000, position: [0, 200, 0] }}
+      camera={{ fov: 50, near: 0.25, far: 20000, position: [0, 200, 0] }}
       gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
       onCreated={({ gl }) => gl.setClearColor("#0a0908")}
       style={{ touchAction: "none" }}

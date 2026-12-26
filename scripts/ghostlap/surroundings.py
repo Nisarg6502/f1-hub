@@ -356,8 +356,6 @@ def paint_ground(canvas: Canvas, osm: Osm, place: Placer, areas: list[Area], bro
             put("grass", area, ("paving", "tarmac", "gravel"))
         elif is_paving(tags):
             put("paving", area, ("grass",))
-        if is_wood(tags) or not is_water(tags):
-            continue
     out["water"] = paint_water(canvas, osm, place, areas, broken, road)
 
     for refs, tags in osm.ways.values():
@@ -529,13 +527,11 @@ def barrier_profile(road: Road, osm: Osm, place: Placer, areas: list[Area], grou
         sure = ~np.isnan(out)
         x = np.arange(road.count)
         if sure.sum() >= 4:
-            near = np.interp(x, x[sure], x[sure], period=road.count)
             gap = np.abs(x - x[sure][np.argmin(np.abs(((x[:, None] - x[sure][None, :] + road.count / 2) % road.count) - road.count / 2), axis=1)])
             gap = np.minimum(gap, road.count - gap) * road.spacing
             filled = np.interp(x, x[sure], out[sure], period=road.count)
             trust = np.clip(1.4 - gap / 50.0, 0.0, 1.0)
             out = np.where(sure, out, filled * trust + usual * (1 - trust))
-            del near
         else:
             out = np.full(road.count, usual)
 
@@ -566,7 +562,45 @@ def barrier_profile(road: Road, osm: Osm, place: Placer, areas: list[Area], grou
         kinds = np.where(kinds == 0, usual_kind, kinds)
         kind[side] = ndimage.median_filter(kinds, size=max(3, int(round(60 / road.spacing)) | 1), mode="wrap")
         known[side] = sure
+    _give_way(road, wall, least)
     return wall, kind, known
+
+
+def _give_way(road: Road, wall: dict[int, np.ndarray], least: float) -> None:
+    """Pull barriers back out of the run-off of any other piece of the lap.
+
+    Two stretches that run side by side share what is between them. Each was
+    measured without knowing about the other, so where they overlap both move
+    back by half, until nothing does.
+    """
+    apart = int(round(60 / road.spacing))
+    half = {-1: road.left, 1: road.right}
+    for _ in range(12):
+        clash = {side: np.zeros(road.count) for side in (-1, 1)}
+        for side in (-1, 1):
+            at = road.centre + road.normal * (side * (half[side] + wall[side]))[:, None]
+            for i, close in enumerate(road.tree.query_ball_point(at, 52.0)):
+                j = np.asarray(close)
+                along = np.abs(j - i)
+                j = j[np.minimum(along, road.count - along) >= apart]
+                # One over the other is a bridge, and nobody's run-off.
+                j = j[np.abs(road.up[j] - road.up[i]) < 4.0]
+                if not len(j):
+                    continue
+                rel = at[i] - road.centre[j]
+                beside = np.abs((rel * road.tangent[j]).sum(axis=1)) < road.spacing
+                across = (rel * road.normal[j]).sum(axis=1)
+                other = np.where(across > 0, 1, -1)
+                reach = np.where(across > 0, half[1][j] + wall[1][j], half[-1][j] + wall[-1][j])
+                deep = np.where(beside, reach - np.abs(across) + 0.6, 0.0)
+                k = int(np.argmax(deep))
+                if deep[k] > 0.05:
+                    clash[side][i] = max(clash[side][i], deep[k] / 2)
+                    clash[int(other[k])][j[k]] = max(clash[int(other[k])][j[k]], deep[k] / 2)
+        if max(c.max() for c in clash.values()) < 0.1:
+            break
+        for side in (-1, 1):
+            wall[side] = _gentle(np.maximum(wall[side] - clash[side], least), WALL_SLOPE * road.spacing)
 
 
 def _gentle(values: np.ndarray, step: float) -> np.ndarray:
@@ -827,10 +861,8 @@ def over_the_road(osm: Osm, place: Placer, road: Road, bridge_m: float = 45.0) -
             bridges.append({"at": point, "way": way, "wide": min(wide, 14.0), "s": index * road.spacing, "foot": tags.get("highway") in ON_FOOT | {None}})
     # A tunnel is mapped in pieces, with the gaps in between left open.
     # Where the lap passes under itself there is a bridge, and it is drawn.
-    for i, point, cosine in ((i, p, c) for k in range(road.count) for i, p, c in _crossings(ring[k: k + 2], lap) if abs(cosine) < 0.95):
-        near = np.hypot(*(road.centre - point).T) < 60
-        covered[near] = False
-        del i
+    for point in (p for k in range(road.count) for _, p, cosine in _crossings(ring[k: k + 2], lap) if abs(cosine) < 0.95):
+        covered[np.hypot(*(road.centre - point).T) < 60] = False
     joined = ndimage.binary_closing(np.tile(covered, 3), np.ones(max(3, int(bridge_m / road.spacing))))[road.count: 2 * road.count]
     spans: list[tuple[float, float]] = []
     if joined.any() and not joined.all():
@@ -966,20 +998,24 @@ def tree_spots(osm: Osm, place: Placer, canvas: Canvas, road: Road, blocked: np.
     return points
 
 
-def water_bodies(mask: np.ndarray, canvas: Canvas, heights, road: Road, least_m2: float = 140.0) -> list[dict]:
-    """Lakes and sea as outlines, each with the level its surface lies at.
+#: What a stream is in the ground map: enough to be painted, too little to be a hole.
+PAINTED = 102
+
+
+def water_bodies(mask: np.ndarray, canvas: Canvas, heights, road: Road, least_m2: float = 140.0) -> tuple[list[dict], np.ndarray]:
+    """Lakes and sea as outlines, each with the level its surface lies at, and the
+    map of water with everything that has no surface of its own turned down.
 
     `heights` gives the ground's height at (n, 2) points. A surface model reads
     water as flat, so the middle of the body is its level, unless the road
     beside it says the bank is lower than that.
     """
     out = []
-    solid = (mask > 127).astype(np.uint8)
-    labels, count = ndimage.label(solid)
+    poured = np.zeros_like(mask)
+    labels, count = ndimage.label(mask > 127)
     sizes = np.bincount(labels.ravel(), minlength=count + 1) * canvas.res**2
     for k in range(1, count + 1):
         if sizes[k] < least_m2:
-            solid[labels == k] = 0
             continue
         piece = (labels == k).astype(np.uint8)
         # Streams come out as a string of puddles. Those are painted, not poured.
@@ -1011,8 +1047,12 @@ def water_bodies(mask: np.ndarray, canvas: Canvas, heights, road: Road, least_m2
                 rings.setdefault(index, {"ring": ring, "holes": [], "level": level})["ring"] = ring
             elif abs(ring_area(ring[:, 0], ring[:, 1])) > 30:
                 rings.setdefault(int(tree[0][index][3]), {"ring": None, "holes": [], "level": level})["holes"].append(ring)
-        out.extend(body for body in rings.values() if body["ring"] is not None)
-    return out
+        bodies = [body for body in rings.values() if body["ring"] is not None]
+        if bodies:
+            out.extend(bodies)
+            poured |= piece
+    around = cv2.dilate(poured, np.ones((5, 5), np.uint8)) > 0
+    return out, np.where(around, mask, np.minimum(mask, PAINTED)).astype(np.uint8)
 
 
 def parked_cars(areas: list[Area], road: Road, canvas: Canvas, blocked: np.ndarray, most: int = 1500, reach: float = 330.0) -> np.ndarray:

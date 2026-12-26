@@ -529,7 +529,8 @@ which is what you hit when you drive.
 cd frontend && npx vitest run src/lib/ghost     # drives into those barriers
 ```
 
-It takes a minute or so a circuit and writes `frontend/public/ghost/world/`: a
+It needs `pip install -r scripts/requirements-ghost.txt`, takes a minute or so a
+circuit and writes `frontend/public/ghost/world/`: a
 JSON of things, and two small pictures saying what the ground is made of. Look at
 the map it draws (`--look`): red barriers were mapped, yellow ones are a guess,
 and stands are orange with a white line along the front.

@@ -92,15 +92,35 @@ export class Ground {
         positions[k * 3 + 2] = z;
       }
     }
+    // Nothing may rise above the run-off, whoever's it is: where a lower piece of
+    // the lap has thirty metres of gravel, a higher one can be the nearer. Every
+    // corner of a cell the run-off passes through stays under it.
+    const lid = new Float32Array(this.nx * this.nz).fill(Infinity);
+    for (let i = 0; i < road.count; i += 2) {
+      for (const side of [-1, 1] as const) {
+        const reach = (side === 1 ? road.halfRight[i] + road.wallRight[i] : road.halfLeft[i] + road.wallLeft[i]) + 1;
+        const steps = Math.ceil(reach / 3);
+        for (let n = 0; n <= steps; n += 1) {
+          const lat = (side * reach * n) / steps;
+          const u = Math.floor((road.center[i * 3] + road.right[i * 3] * lat - this.x0) / this.stepX);
+          const v = Math.floor((road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat - this.z0) / this.stepZ);
+          const top = road.center[i * 3 + 1] + road.rise(i, lat) - GROUND_DROP_M;
+          for (const k of [v * this.nx + u, v * this.nx + u + 1, (v + 1) * this.nx + u, (v + 1) * this.nx + u + 1]) {
+            if (top < lid[k]) lid[k] = top;
+          }
+        }
+      }
+    }
     // Halfway between two roads at different heights, the nearest one changes and
     // the ground would jump. Let everything between them settle into a slope.
+    for (let k = 0; k < lid.length; k += 1) this.heights[k] = Math.min(this.heights[k], lid[k]);
     for (let pass = 0; pass < 36; pass += 1) {
       for (let j = 1; j < this.nz - 1; j += 1) {
         for (let i = 1; i < this.nx - 1; i += 1) {
           const k = j * this.nx + i;
           if (wild[k] <= 0 || wild[k] >= 1) continue;
           const around = (this.heights[k - 1] + this.heights[k + 1] + this.heights[k - this.nx] + this.heights[k + this.nx]) / 4;
-          this.heights[k] += (around - this.heights[k]) * 0.9;
+          this.heights[k] = Math.min(this.heights[k] + (around - this.heights[k]) * 0.9, lid[k]);
         }
       }
     }
@@ -198,6 +218,39 @@ export function buildVerges(road: Road): BufferGeometry[] {
     geometry.setAttribute("aDist", new BufferAttribute(along, 1));
     geometry.setAttribute("aOut", new BufferAttribute(out, 1));
     geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    return geometry;
+  });
+}
+
+/**
+ * A bank down from the foot of the barrier, where the ground outside is a good
+ * deal lower: the lap runs along a terrace there, and has to stand on something.
+ */
+export function buildSkirts(road: Road, ground: Ground): BufferGeometry[] {
+  return ([-1, 1] as const).map((side) => {
+    const half = side === -1 ? road.halfLeft : road.halfRight;
+    const wall = side === -1 ? road.wallLeft : road.wallRight;
+    const at: number[] = [], index: number[] = [], open: boolean[] = [];
+    for (let row = 0; row <= road.count; row += 2) {
+      const i = row % road.count;
+      const lat = side * (half[i] + wall[i] + 0.34);
+      const x = road.center[i * 3] + road.right[i * 3] * lat, z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
+      const y = road.center[i * 3 + 1] + road.rise(i, lat);
+      const foot = ground.heightAt(x, z);
+      open.push(foot < y - 0.9);
+      // Battered back a little, as banks are.
+      const out = side * Math.min(3, (y - foot) * 0.2);
+      at.push(x, y - 0.06, z, x + road.right[i * 3] * out, foot - 1.6, z + road.right[i * 3 + 2] * out);
+    }
+    for (let row = 0; row < open.length - 1; row += 1) {
+      const v = row * 2;
+      if (open[row] || open[row + 1]) index.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(new Float32Array(at), 3));
+    geometry.setIndex(index);
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
     return geometry;

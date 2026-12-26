@@ -63,6 +63,8 @@ WHERE = {"sepang": (2.7608, 101.7382)}
 #: anything narrower than this is a building, however many of them stand together.
 CLUTTER = {"marina_bay": 700.0, "albert_park": 600.0, "shanghai": 500.0, "rodriguez": 500.0, "yas_marina": 500.0,
            "villeneuve": 300.0, "baku": 260.0, "miami": 300.0, "interlagos": 220.0, "monaco": 100.0}
+#: How high the sea is, where it is not at sea level: the Caspian has no way out.
+SEA = {"baku": -27.0}
 #: Metres of open road mapped between two pieces of what is really one tunnel.
 TUNNEL_GAP = {"monaco": 130.0}
 #: The ground the page draws reaches this far past the lap.
@@ -148,10 +150,11 @@ def terrain_of(circuit: str, track: dict, road: sr.Road) -> tuple[dict, dict, ob
         zoom = 13 if radius < 3000 else 12 if radius < 7000 else 11
         rings.append(height_at(points, origin, zoom))
     far = np.array(rings)
+    sea = SEA.get(circuit, 0.0)
     country = {
         "e_m": round(float(centre[0]), 1), "n_m": round(float(centre[1]), 1), "radii_m": [round(float(r), 1) for r in radii], "spokes": SPOKES,
         # Below the sea is sea. What it is that deep does not matter.
-        "u_m": [round(float(v), 1) for v in (np.maximum(far, -2.0) + datum).ravel()], "sea_m": round(datum, 1),
+        "u_m": [round(float(v), 1) for v in (np.maximum(far, sea - 2.0) + datum).ravel()], "sea_m": round(sea + datum, 1),
     }
     return near, country, heights
 
@@ -174,7 +177,7 @@ def road_of(track: dict) -> sr.Road:
 def area_of(circuit: str, track: dict) -> dict:
     """The rectangle to map: the one used last time, or by the 3D viewer, so that
     OpenStreetMap is not asked the same thing twice."""
-    for path, key in ((OUT / f"{circuit}.json", "area"), (PUBLIC / "tracks" / "scenery" / f"{circuit}.json", "bounds"), (PUBLIC / "ghost" / "scenery" / f"{circuit}.json", "bounds")):
+    for path, key in ((OUT / f"{circuit}.json", "area"), (PUBLIC / "tracks" / "scenery" / f"{circuit}.json", "bounds")):
         if path.exists():
             known = json.loads(path.read_text(encoding="utf-8"))
             near = all(abs(known["origin"][k] - track["origin"][k]) < 1e-5 for k in ("lat", "lon"))
@@ -201,7 +204,8 @@ def survey(circuit: str, payload: dict) -> dict:
     blocks, stands, tally = sr.build_blocks(osm, areas, road, blocked, ground["water"], canvas)
     bridges, tunnels = sr.over_the_road(osm, place, road, TUNNEL_GAP.get(circuit, 45.0))
     near, country, heights = terrain_of(circuit, track, road)
-    pools = sr.water_bodies(ground["water"], canvas, heights, road)
+    pools, ground["water"] = sr.water_bodies(ground["water"], canvas, heights, road)
+    join_the_sea(country, pools, canvas)
     if len(blocks) > MOST_BLOCKS:
         weigh = lambda b: b["h"] * math.sqrt(abs(sr.ring_area(b["ring"][:, 0], b["ring"][:, 1]))) / (40 + road.tree.query(b["ring"])[0].min())  # noqa: E731
         blocks = sorted(blocks, key=weigh, reverse=True)[:MOST_BLOCKS]
@@ -227,6 +231,20 @@ def survey(circuit: str, payload: dict) -> dict:
         "stands": stands, "bridges": bridges, "tunnels": tunnels, "rails": rails, "trees": trees, "marks": marks, "box": box,
         "terrain": near, "country": country, "pools": pools, "cars": cars, "boats": boats,
     }
+
+
+def join_the_sea(country: dict, pools: list[dict], canvas: sr.Canvas) -> None:
+    """Give the sea beyond the map the level of the sea on it, so there is no step between them."""
+    edge = 3.0
+    open_ = [p for p in pools if (p["ring"][:, 0] < canvas.e0 + edge).any() or (p["ring"][:, 0] > canvas.e1 - edge).any()
+             or (p["ring"][:, 1] < canvas.n0 + edge).any() or (p["ring"][:, 1] > canvas.n1 - edge).any()]
+    if not open_:
+        return
+    level = max(open_, key=lambda p: abs(sr.ring_area(p["ring"][:, 0], p["ring"][:, 1])))["level"]
+    if abs(level - country["sea_m"]) > 8:
+        return  # a lake up a hill, not the sea
+    country["u_m"] = [round(level, 1) if u <= country["sea_m"] + 0.4 else u for u in country["u_m"]]
+    country["sea_m"] = round(level, 1)
 
 
 def locate(circuit: str, track: dict) -> dict:
