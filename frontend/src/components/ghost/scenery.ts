@@ -54,16 +54,18 @@ export async function loadGhostWorld(payload: GhostPayload): Promise<GhostWorld 
 
 /** Every photograph, `side` pixels square whatever size it was sent at. */
 async function fetchArt(side: number): Promise<GhostArt> {
+  // Phones are sent smaller files, not left to shrink the big ones.
+  const from = side > 512 ? "/ghost/art" : "/ghost/art/s";
   const all = (name: string, count: number, size: number) => {
     const part = (which: "c" | "n") =>
-      Promise.all(Array.from({ length: count }, (_, i) => picture(`/ghost/art/${name}-${i}-${which}.webp`, size)));
+      Promise.all(Array.from({ length: count }, (_, i) => picture(`${from}/${name}-${i}-${which}.webp`, size)));
     return Promise.all([part("c"), part("n")]).then(([colour, slope]) => ({ colour, slope }));
   };
   const [skins, fronts, treeColour, treeSlope] = await Promise.all([
     all("skin", art.skins.length, side),
     all("front", art.fronts.length, side / 2),
-    picture("/ghost/art/trees-c.webp", side * 2),
-    picture("/ghost/art/trees-n.webp", side),
+    picture(`${from}/trees-c.webp`, side * 2),
+    picture(`${from}/trees-n.webp`, side),
   ]);
   return { skins, fronts, trees: { colour: treeColour, slope: treeSlope } };
 }

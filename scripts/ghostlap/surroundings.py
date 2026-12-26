@@ -682,6 +682,9 @@ def stand_front(ring: np.ndarray, road: Road, step: float = 5.0) -> dict | None:
         return None
     depth = np.where(np.isnan(depth), np.nanmedian(depth), depth)
     depth = np.minimum(ndimage.median_filter(depth, 7, mode="nearest"), np.median(depth) * 1.4)
+    # At a corner the way in is a diagonal, which is longer than the stand is deep.
+    ends = min(3, len(depth) // 3)
+    depth[:ends], depth[-ends:] = depth[ends], depth[-ends - 1]
     length = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
     if length[-1] < 6 or np.median(depth) < 2.5:
         return None

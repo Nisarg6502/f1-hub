@@ -176,7 +176,7 @@ export function placeScreens(road: Road, field: RoadField, ground: Ground, stand
       frames.beam([q[0], y - 1, q[2]], [p[0], y + 7.4, p[2]], 0.26, BIT.steel);
     }
   }
-  return { frames, faces };
+  return { frames, faces, at: taken };
 }
 
 /** What the big screens show: the lap clock, and who is where. */
@@ -185,11 +185,13 @@ export class Scoreboard {
   private readonly context: CanvasRenderingContext2D;
   private last = -1;
 
-  constructor(private readonly runtime: GhostRuntime) {
+  constructor(private readonly runtime: GhostRuntime, private readonly at: readonly { x: number; z: number }[]) {
     const canvas = document.createElement("canvas");
     canvas.width = 512;
     canvas.height = 290;
-    this.context = canvas.getContext("2d")!;
+    // Kept off the graphics card. Fetching it back from there to use as a texture
+    // stopped everything for forty milliseconds, every time.
+    this.context = canvas.getContext("2d", { willReadFrequently: true })!;
     this.texture = new CanvasTexture(canvas);
     this.texture.colorSpace = SRGBColorSpace;
     this.texture.minFilter = LinearFilter;
@@ -197,10 +199,11 @@ export class Scoreboard {
     this.draw();
   }
 
-  /** Four times a second is as often as anybody reads one. */
+  /** Twice a second is as often as anybody reads one, and only while there is one in sight. */
   update() {
-    const tick = Math.floor(this.runtime.now * 4);
-    if (tick === this.last) return;
+    const { view, now } = this.runtime;
+    const tick = Math.floor(now * 2);
+    if (tick === this.last || this.at.every(({ x, z }) => Math.hypot(x - view.x, z - view.z) > 700)) return;
     this.last = tick;
     this.draw();
   }

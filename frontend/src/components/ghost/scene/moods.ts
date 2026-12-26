@@ -85,7 +85,7 @@ const BY_CIRCUIT: Record<string, Mood> = {
   villeneuve: { ...PARK, trees: ["beech", "oak", "poplar", "gum"], built: 0.7, downtown: true, water: "#16262b" },
   marina_bay: { ...CITY, land: { ...TROPIC.land, urban: 1 }, trees: ["palm", "gum", "beech"], water: "#0f2224", neon: 0.7 },
   sepang: { ...TROPIC, wooded: 0.8, built: 0.15 },
-  miami: { ...TROPIC, trees: ["palm", "palm", "gum"], built: 0.7, wooded: 0.25, paint: ["#16a2a6", "#1fb4b0"], water: "#12353a" },
+  miami: { ...TROPIC, land: { ...TROPIC.land, urban: 1 }, trees: ["palm", "palm", "gum"], built: 0.7, wooded: 0.25, paint: ["#1f7f86", "#2b8f93"], water: "#12353a", neon: 0.4 },
   monaco: { ...CITY, land: { ...DRY.land, urban: 1, trees: "#465430" }, trees: ["olive", "palm", "gum"], southern: true, downtown: false, built: 1, bare: 0.75, water: "#0a2a38" },
   interlagos: { ...PARK, land: { ...PARK.land, lawn: "#5a6e35" }, trees: ["gum", "oak", "palm", "gum"], kerbs: ["#1f7f3f", "#e0ba2e"], southern: true, built: 0.95, downtown: true, water: "#1d2a22" },
   shanghai: { ...PARK, land: { ...PARK.land, lawn: "#62713a" }, built: 0.6, downtown: true, trees: ["beech", "poplar", "oak"] },

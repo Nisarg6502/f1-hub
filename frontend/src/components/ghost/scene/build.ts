@@ -504,8 +504,7 @@ export function brakingZones(pole: LapPlayer, count: number): { from: number; ap
 }
 
 export const STAND_LENGTH = 34;
-export const STAND_DEPTH = 15;
-export const STAND_HEIGHT = 17;
+const STAND_DEPTH = 15;
 
 /** Which side of the start straight the pits are on: the inside of the lap. */
 export function pitSide(road: Road): -1 | 1 {

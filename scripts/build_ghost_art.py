@@ -8,13 +8,14 @@ Haven's scanned trees taken by `ghostart/shoot.mjs`. All of it is public domain
     python scripts/build_ghost_art.py --raw <folder>
 
 `<folder>` holds `tex/<name>/{diffuse,nor_gl,rough,ao}.jpg` (1K JPGs),
-`fronts/<name>_1K-JPG_{Color,NormalGL,Roughness,Emission}.jpg` and
+`fronts/<name>_1K-JPG_{Color,NormalGL,Roughness,Metalness}.jpg` and
 `trees/<name>-<side>-{colour,normal}.png`. The raw files are a few hundred
-megabytes and stay out of the repository; what is written is about three:
+megabytes and stay out of the repository; what is written is about four:
 
     frontend/public/ghost/art/skin-<n>-{c,n}.webp    colour; slope x, slope y, roughness
-    frontend/public/ghost/art/front-<n>-{c,n}.webp   colour; slope, roughness, light in the windows
+    frontend/public/ghost/art/front-<n>-{c,n}.webp   colour with roughness; slope, and where the glass is
     frontend/public/ghost/art/trees-{c,n}.webp       colour with cover; the way it faces
+    frontend/public/ghost/art/s/                     all of it again, smaller, for phones
     frontend/src/lib/ghost/art.json                  what is where, and how big it is in life
 """
 
@@ -78,9 +79,14 @@ def read(path: Path, size: int, mode: str = "RGB") -> np.ndarray:
     return np.asarray(Image.open(path).convert(mode).resize((size, size), Image.LANCZOS), dtype=float) / 255
 
 
-def save(array: np.ndarray, path: Path, quality: int) -> int:
-    Image.fromarray(np.clip(array * 255 + 0.5, 0, 255).astype(np.uint8)).save(path, quality=quality, method=4)
-    return path.stat().st_size
+def save(array: np.ndarray, name: str, quality: int, small: int) -> int:
+    """Write it twice: as it is, and `small` pixels across in `s/`, for phones."""
+    picture = Image.fromarray(np.clip(array * 255 + 0.5, 0, 255).astype(np.uint8))
+    picture.save(OUT / name, quality=quality, method=4)
+    if small < picture.width:
+        picture = picture.resize((small, small), Image.LANCZOS)
+    picture.save(OUT / "s" / name, quality=quality - 4, method=4)
+    return (OUT / name).stat().st_size
 
 
 def even(colour: np.ndarray, amount: float) -> np.ndarray:
@@ -104,8 +110,8 @@ def skins(raw: Path) -> list[dict]:
         colour = (grey / grey.mean())[..., None] * mean * (1 - keep) + colour * keep
         normal = read(folder / "nor_gl.jpg", size)
         rough = read(folder / "rough.jpg", size, "L")
-        total = save(to_srgb(colour), OUT / f"skin-{index}-c.webp", 74)
-        total += save(np.dstack([normal[..., 0], normal[..., 1], rough]), OUT / f"skin-{index}-n.webp", 70)
+        total = save(to_srgb(colour), f"skin-{index}-c.webp", 64, 512)
+        total += save(np.dstack([normal[..., 0], normal[..., 1], rough]), f"skin-{index}-n.webp", 60, 512)
         table.append({"name": name, "metres": metres, "mean": [round(float(v), 4) for v in colour.reshape(-1, 3).mean(axis=0)]})
         print(f"skin {index} {name}: {total / 1024:.0f} KB, mean {table[-1]['mean']}", flush=True)
     return table
@@ -118,13 +124,12 @@ def fronts(raw: Path) -> list[dict]:
         colour = to_linear(part("Color"))
         normal = part("NormalGL")
         rough = part("Roughness", "L")
-        lit = raw / "fronts" / f"{source}_1K-JPG_Emission.jpg"
-        glow = to_linear(part("Emission")).max(axis=2) if lit.exists() else np.zeros((512, 512))
-        # Which way it leans matters less at this distance than what is lit.
-        total = save(np.dstack([to_srgb(colour), rough]), OUT / f"front-{index}-c.webp", 78)
-        total += save(np.dstack([normal[..., 0], normal[..., 1], np.sqrt(np.clip(glow, 0, 1))]), OUT / f"front-{index}-n.webp", 74)
+        # What is metal on these is the glass: that is what is lit after dark.
+        glass = part("Metalness", "L")
+        total = save(np.dstack([to_srgb(colour), rough]), f"front-{index}-c.webp", 70, 256)
+        total += save(np.dstack([normal[..., 0], normal[..., 1], glass]), f"front-{index}-n.webp", 66, 256)
         table.append({"name": name, "across": across, "up": up})
-        print(f"front {index} {name}: {total / 1024:.0f} KB, lit {glow.mean():.3f}")
+        print(f"front {index} {name}: {total / 1024:.0f} KB, glass {glass.mean():.2f}")
     return table
 
 
@@ -165,8 +170,8 @@ def trees(raw: Path) -> dict:
         # How much of its own picture the tree fills, bottom centre.
         rows, cols = np.nonzero(cover > 0.3)
         cells.setdefault(KINDS[name], []).append([x, y, w, h, round((h - rows.min()) / h, 3), round((cols.max() - cols.min()) / w, 3)])
-    a = save(sheet, OUT / "trees-c.webp", 82)
-    b = save(faces, OUT / "trees-n.webp", 60)
+    a = save(sheet, "trees-c.webp", 78, SHEET // 2)
+    b = save(faces, "trees-n.webp", 56, SHEET // 4)
     print(f"trees: {a / 1024:.0f} + {b / 1024:.0f} KB")
     return {"sheet": SHEET, "cells": cells}
 
@@ -175,10 +180,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--raw", type=Path, required=True)
     args = parser.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "s").mkdir(parents=True, exist_ok=True)
     table = {"skins": skins(args.raw), "fronts": fronts(args.raw), "trees": trees(args.raw)}
     TABLE.write_text(json.dumps(table, indent=1) + "\n", encoding="utf-8")
-    print(f"{sum(p.stat().st_size for p in OUT.glob('*.webp')) / 1e6:.1f} MB in all")
+    print(" and ".join(f"{sum(p.stat().st_size for p in folder.glob('*.webp')) / 1e6:.1f} MB" for folder in (OUT, OUT / "s")))
     return 0
 
 

@@ -513,12 +513,43 @@ Things worth knowing before changing it:
   `conditions`: the sun's position when the pole lap began, and whether the road
   was wet. Nobody records cloud cover, so the page never claims any.
   `--conditions` rewrites only that part of rounds that are already baked.
-- A circuit with no buildings in `public/tracks/scenery` can have its own set for
-  this page only: `build_track_scenery.py --only <id> --tracks <folder> --out
-  frontend/public/ghost/scenery`, then add the id to `MAPPED_HERE` in
-  `components/ghost/scenery.ts`.
 - The home page clip is a recording of the real thing:
   `node frontend/scripts/record-ghost-lap.mjs`.
+
+### What stands beside the road (`build_ghost_surroundings.py`)
+
+Lays OpenStreetMap over the road the laps are driven on, so that Luffield has
+Luffield's gravel and Monaco has its harbour. **Run it after every bake of the
+laps**: it also writes into the payload how far the barrier is from the road,
+which is what you hit when you drive.
+
+```bash
+./venv/Scripts/python.exe scripts/build_ghost_surroundings.py --only spa --look <folder> --dry   # a map to look at first
+./venv/Scripts/python.exe scripts/build_ghost_surroundings.py --only spa
+cd frontend && npx vitest run src/lib/ghost     # drives into those barriers
+```
+
+It takes a minute or so a circuit and writes `frontend/public/ghost/world/`: a
+JSON of things, and two small pictures saying what the ground is made of. Look at
+the map it draws (`--look`): red barriers were mapped, yellow ones are a guess,
+and stands are orange with a white line along the front.
+
+- **The map is moved to fit the road**, up to seven metres, wherever the cars say
+  the road is not where it was drawn. What is beside it was traced from the same
+  photograph and is out by the same amount.
+- **A barrier is believed up to 34 m away.** Further than that it is drawn at 34.
+- **Buildings are cut back, not left out**, where they reach onto the track.
+- **Heights come from satellites, which measure roofs.** In a flat city give the
+  circuit an entry in `CLUTTER`, or its towers become hills.
+- A circuit new to the page wants a line in `moods.ts` too: what grows there,
+  the colour of its grass and gravel, and what it paints its kerbs.
+
+### Surfaces and trees (`build_ghost_art.py`)
+
+Packs scanned materials and trees into `frontend/public/ghost/art/`. Only needed
+to change what something is made of. The script's own notes say which files it
+wants from Poly Haven and ambientCG (all CC0). Trees are photographed first, from
+their 3D models, by `node scripts/ghostart/shoot.mjs <models> <out>`.
 
 ### When the wings open (`build_ghost_wings.py`)
 

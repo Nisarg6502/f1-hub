@@ -131,12 +131,17 @@ export default async function GhostIndexPage() {
           it does, another car&rsquo;s data from the same stretch of road stands in, stretched to fit, and that round&rsquo;s
           opening screen says so. The hills are the heights the cars reported.
           The circuits use a surveyed layout, except Sepang, where the road itself is
-          rebuilt from the cars that drove it and its width is an estimate. Buildings and
-          woodland are mapped by{" "}
+          rebuilt from the cars that drove it and its width is an estimate.
+        </p>
+        <p className="mt-3">
+          What stands beside the road is mapped by{" "}
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" className="text-flame-light underline decoration-flame-light/40 underline-offset-4 hover:decoration-flame-light">
             OpenStreetMap contributors
           </a>
-          ; grandstands, barriers and floodlights are set dressing.
+          : gravel, barriers, permanent grandstands, buildings, water, bridges and tunnels are where they have drawn them. Where
+          nobody has, mostly on street circuits, the barrier is at a typical distance and the stands are ours. So are the
+          adverts, the crowds, the parked cars and boats, the big screens, how each building looks, and the floodlights.
+          The hills on the horizon are real.
         </p>
         <p className="mt-3">
           The sun is where it stood when each pole lap began, the road is wet where it was wet, and nothing records the

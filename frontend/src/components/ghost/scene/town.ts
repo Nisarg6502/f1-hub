@@ -34,7 +34,10 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
   const walls = new Solid();
   const roofs = new Solid();
   const drawn: Town["blocks"] = [];
+  // The Sphere is a building on the map, and something else here.
+  const balls = map.marks.filter((mark) => mark.kind === "sphere");
   map.blocks.forEach((block, id) => {
+    if (balls.some(({ p, size }) => Math.hypot(block.p[0] - p[0], block.p[1] - p[1]) < size * 5.6)) return;
     const style = STYLES[block.s] ?? "plain";
     const shape = ROOFS[block.r ?? 0];
     const ring: { x: number; z: number }[] = [];

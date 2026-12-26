@@ -203,7 +203,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const covered = buildTunnels(tunnels, road);
   const panels = placePanels(road, field);
   const screens = placeScreens(road, field, ground, stands, taken);
-  const board = new Scoreboard(runtime);
+  const board = new Scoreboard(runtime, screens.at);
   const parked = map && parkCars(map, ground, high ? 1500 : 250);
   const boats = map && moorBoats(map);
 
@@ -227,7 +227,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
     lamp: lampMaterial(uniforms, 95, "uLampsOn"),
     standLight: lampMaterial(uniforms, 16, "uLit"),
     crowd: crowdMaterial(uniforms, textures.people),
-    town: townMaterial(uniforms, sky.backdrop.texture, mood.southern, mood.neon),
+    town: townMaterial(uniforms, sky.backdrop.texture, textures.boards, mood),
     roof: roofMaterial(uniforms),
     bit: bitMaterial(uniforms, textures.boards, false),
     tunnel: bitMaterial(uniforms, textures.boards, true),
@@ -282,7 +282,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   }
   if (sphere && materials.sphere) {
     const x = sphere.p[0] / 10, z = -sphere.p[1] / 10, radius = Math.max(40, sphere.size / 2);
-    add(new SphereGeometry(radius, 72, 48).translate(x, ground.heightAt(x, z) + sphere.h - radius, z), materials.sphere, { mirror: true });
+    add(new SphereGeometry(radius, 72, 48).translate(x, ground.heightAt(x, z) + Math.max(sphere.h, radius * 1.4) - radius, z), materials.sphere, { mirror: true });
   }
 
   const meshes: InstancedMesh[] = [];

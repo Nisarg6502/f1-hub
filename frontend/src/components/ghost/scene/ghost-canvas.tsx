@@ -116,7 +116,14 @@ function Warm({ composer, onReady }: { composer: RefObject<Composer | null>; onR
     const look = () => {
       for (const material of waiting) {
         const { currentProgram } = gl.properties.get(material) as { currentProgram?: { isReady(): boolean } };
-        if (!currentProgram || currentProgram.isReady()) waiting.delete(material);
+        if (!currentProgram || currentProgram.isReady()) {
+          waiting.delete(material);
+          if (process.env.NODE_ENV !== "production") {
+            // Which shaders keep people waiting, for whoever next makes one longer.
+            const slow = ((window as unknown as { __warm?: string[] }).__warm ??= []);
+            slow.push(`${Math.round(performance.now() - started)} ${material.customProgramCacheKey().slice(0, 24) || material.type}`);
+          }
+        }
       }
       if (waiting.size === 0 || performance.now() - started > PATIENCE_MS) onReady();
       else timer = window.setTimeout(look, 20);

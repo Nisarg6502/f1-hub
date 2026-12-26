@@ -72,9 +72,12 @@ export function standMaterial(uniforms: WorldUniforms, seats: readonly string[])
 }
 
 /** Building fronts: photographs, or plaster with shutters and balconies, or sheds. */
-export function townMaterial(uniforms: WorldUniforms, sky: Texture, southern: boolean, neon: number): MeshStandardMaterial {
+export function townMaterial(
+  uniforms: WorldUniforms, sky: Texture, boards: Texture, look: { southern: boolean; neon: number },
+): MeshStandardMaterial {
+  const { southern, neon } = look;
   const sizes = art.fronts.map(({ across, up }) => `vec2(${across.toFixed(1)}, ${up.toFixed(1)})`).join(", ");
-  return dress(new MeshStandardMaterial({ side: DoubleSide }), { ...uniforms, uSky: { value: sky } as IUniform<Texture>, uNeon: { value: neon } }, {
+  return dress(new MeshStandardMaterial({ side: DoubleSide }), { ...uniforms, uSky: { value: sky } as IUniform<Texture>, uNeon: { value: neon }, uBoards: { value: boards } }, {
     key: `town-${southern}`,
     glint: 0.4,
     vertexHead: PARTS,
@@ -89,6 +92,7 @@ export function townMaterial(uniforms: WorldUniforms, sky: Texture, southern: bo
       uniform sampler2DArray uFrontN;
       uniform sampler2D uSky;
       uniform float uNeon;
+      uniform sampler2D uBoards;
       vec3 hue(float h) { return clamp(abs(fract(h + vec3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }
       const vec2 FRONT_SIZE[${art.fronts.length}] = vec2[](${sizes});
       float gPane;
@@ -216,16 +220,26 @@ export function townMaterial(uniforms: WorldUniforms, sky: Texture, southern: bo
           float px = max(fwidth(vFace.y), 0.01);
           float crown = smoothstep(height - 1.5 - px, height - 1.5, vFace.y) * step(0.30, fract(seed * 61.0)) * step(9.0, height);
           float ribs = smoothstep(0.86, 0.94, cos(vFace.x * 0.7854)) * step(14.0, height) * step(0.62, fract(seed * 83.0));
-          float wash = exp(-vFace.y / 11.0) * step(0.35, fract(seed * 37.0)) * 0.35;
+          // Lamps in the ground, throwing colour up the wall in fans.
+          float fan = abs(fract(vFace.x / 7.0) - 0.5) * 7.0;
+          float wash = exp(-vFace.y / 9.0) * exp(-gPow(fan / (0.35 + vFace.y * 0.32), 2.0)) * step(0.45, fract(seed * 37.0)) * 0.42 * step(0.0, vFace.y);
           vec3 out_ = tint * (crown * 2.6 + ribs * 0.75 + wash) ;
           float wide = 26.0;
           float panel = step(16.0, height) * step(0.70, gHash(vec2(floor(vFace.x / wide), seed * 90.0))) * boxOf(vec2(mod(vFace.x, wide), vFace.y / height), vec2(3.0, 0.30), vec2(23.0, 0.82), vec2(px, px / height));
           if (panel > 0.0) {
-            vec2 q = vFace / 21.0 + seed * 9.0;
-            float flow = texture2D(uGrit, q + vec2(uTime * 0.021, uTime * 0.013)).g;
-            float other = texture2D(uGrit, q.yx * 1.7 - uTime * 0.017).g;
-            vec3 show = mix(hue(seed * 3.0 + uTime * 0.03 + flow), hue(seed * 7.0 + other), smoothstep(0.42, 0.6, other)) * smoothstep(0.30, 0.62, flow + 0.25 * other);
-            float bars = 0.65 + 0.35 * sin(vFace.x * 0.8 + uTime * 2.0 + 6.0 * flow);
+            // Half of them are running words, the rest slow washes of two colours.
+            vec3 one = hue(seed * 3.0), two = hue(seed * 3.0 + 0.18 + 0.2 * fract(seed * 11.0));
+            float drift = texture2D(uGrit, vFace / 130.0 + seed * 9.0 + uTime * vec2(0.004, 0.006)).g;
+            float sweep = 0.5 + 0.5 * sin(vFace.y * 0.16 + vFace.x * 0.07 - uTime * 0.8 + drift * 7.0);
+            vec3 show = mix(one, two, sweep) * (0.35 + 0.75 * smoothstep(0.35, 0.65, drift));
+            float line_ = floor(vFace.y / 3.4);
+            vec2 run = vec2(vFace.x / 27.0 + uTime * (0.03 + 0.03 * gHash(vec2(line_, seed))) * (mod(line_, 2.0) * 2.0 - 1.0), fract(vFace.y / 3.4));
+            float pick = floor(gHash(vec2(line_, seed * 7.0)) * ${(BOARD_COLUMNS * BOARD_ROWS).toFixed(1)});
+            vec2 sign_ = vec2((mod(pick, ${BOARD_COLUMNS}.0) + fract(run.x)) / ${BOARD_COLUMNS}.0, 1.0 - (floor(pick / ${BOARD_COLUMNS}.0) + 1.0 - run.y) / ${BOARD_ROWS}.0);
+            vec2 far_ = vec2(px / 27.0 / ${BOARD_COLUMNS}.0, px / 3.4 / ${BOARD_ROWS}.0);
+            vec3 words = textureGrad(uBoards, sign_, vec2(far_.x, 0.0), vec2(0.0, far_.y)).rgb;
+            show = mix(show, words * 1.15, step(0.5, fract(seed * 53.0)));
+            float bars = 1.0;
             float dots = mix(step(0.2, fract(vFace.x * 4.0)) * step(0.2, fract(vFace.y * 4.0)), 0.64, smoothstep(0.05, 0.25, px));
             out_ = mix(out_, show * bars * dots * 2.3, panel);
             gPane *= 1.0 - panel;

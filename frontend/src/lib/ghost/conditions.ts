@@ -180,7 +180,7 @@ export function lookFor(conditions: GhostConditions, choice: WeatherChoice, clou
     zenith, horizon, glow,
     bounce: scale(mix(horizon, zenith, 0.5), 0.34 + 0.3 * day * (1 - grey)),
     haze: rain ? (day > 0.5 ? 0.0024 : 0.0038) : wet ? 0.0013 : 0.00026 + 0.0003 * low * day,
-    exposure: day > 0.02 ? (grey > 0.5 ? 0.96 + 0.5 * (1 - dull) : 0.72 + 0.2 * low) : 1,
+    exposure: day > 0.02 ? (grey > 0.5 ? 1.1 + 0.5 * (1 - dull) : 0.72 + 0.2 * low) : 1,
     grade: blend(blend(blend(SUNNY, GOLDEN, 1 - smooth(8, 24, elevation)), NIGHT, 1 - day), SOAKED, wet ? 0.85 : 0),
     compound: COMPOUNDS[
       choice === "real" ? (conditions.compound ?? "SOFT") : wet ? "INTERMEDIATE" : "SOFT"

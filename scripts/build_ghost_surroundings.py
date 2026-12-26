@@ -172,14 +172,14 @@ def road_of(track: dict) -> sr.Road:
 
 
 def area_of(circuit: str, track: dict) -> dict:
-    """The rectangle to map. The one the 3D viewer uses where it has one, so that
+    """The rectangle to map: the one used last time, or by the 3D viewer, so that
     OpenStreetMap is not asked the same thing twice."""
-    for folder in (PUBLIC / "tracks" / "scenery", PUBLIC / "ghost" / "scenery"):
-        path = folder / f"{circuit}.json"
+    for path, key in ((OUT / f"{circuit}.json", "area"), (PUBLIC / "tracks" / "scenery" / f"{circuit}.json", "bounds"), (PUBLIC / "ghost" / "scenery" / f"{circuit}.json", "bounds")):
         if path.exists():
             known = json.loads(path.read_text(encoding="utf-8"))
-            if abs(known["origin"]["lat"] - track["origin"]["lat"]) < 1e-5 and abs(known["origin"]["lon"] - track["origin"]["lon"]) < 1e-5:
-                return known["bounds"]
+            near = all(abs(known["origin"][k] - track["origin"][k]) < 1e-5 for k in ("lat", "lon"))
+            if near and key in known:
+                return known[key]
     return scenery_bounds(track)
 
 
@@ -264,7 +264,7 @@ def write(circuit: str, path: Path, payload: dict, found: dict) -> None:
     canvas, ground, track = found["canvas"], found["ground"], payload["track"]
     unit = lambda v: [round(float(v[0]), 3), round(float(v[1]), 3)]  # noqa: E731
     world = {
-        "version": VERSION, "id": circuit, "origin": track["origin"],
+        "version": VERSION, "id": circuit, "origin": track["origin"], "area": found["box"],
         "ground": {"e_min_m": round(canvas.e0, 2), "n_max_m": round(canvas.n1, 2), "width_m": round(canvas.width * canvas.res, 2), "height_m": round(canvas.height * canvas.res, 2)},
         "terrain": found["terrain"], "country": found["country"],
         "blocks": [{"s": STYLES.index(b["style"]), "h": int(round(b["h"] * 10)), **({"l": int(round(b["low"] * 10))} if b["low"] else {}),
