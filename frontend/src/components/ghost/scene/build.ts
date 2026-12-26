@@ -287,8 +287,8 @@ export function buildKerbs(road: Road): BufferGeometry[] {
     const half = side === -1 ? road.halfLeft : road.halfRight;
     return buildStrip(
       road,
-      (i) => ({ lat: side * (half[i] - 0.04), up: 0.015 }),
-      (i) => ({ lat: side * (half[i] + KERB_M), up: 0.075 }),
+      (i) => beside(road, i, side * (half[i] - 0.04), 0.012),
+      (i) => beside(road, i, side * (half[i] + KERB_M), 0.07),
       (i) => inner[i] === 1 || exit[i] === 1,
     );
   });
@@ -355,7 +355,7 @@ export function buildCushions(road: Road, field: RoadField, pole: LapPlayer): Bu
     const apex = road.indexAt(zone.apex);
     const side = road.curvature[apex] > 0 ? -1 : 1;
     const metres = (m: number) => Math.round(m / road.spacing);
-    for (let k = -metres(38); k < metres(26); k += 1) wanted[side][(apex + k + road.count) % road.count] = 1;
+    for (let k = -metres(26); k < metres(18); k += 1) wanted[side][(apex + k + road.count) % road.count] = 1;
   }
   return ([-1, 1] as const).map((side) => {
     const half = side === -1 ? road.halfLeft : road.halfRight;

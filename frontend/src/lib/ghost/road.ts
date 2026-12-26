@@ -148,8 +148,8 @@ export class Road {
     soften(this.center, 3, 0, metres(4));
     soften(this.center, 3, 2, metres(4));
     soften(this.center, 3, 1, metres(16));
-    soften(this.halfLeft, 1, 0, metres(14));
-    soften(this.halfRight, 1, 0, metres(14));
+    soften(this.halfLeft, 1, 0, metres(26));
+    soften(this.halfRight, 1, 0, metres(26));
     soften(this.wallLeft, 1, 0, metres(5));
     soften(this.wallRight, 1, 0, metres(5));
     for (let k = 0; k < count; k += 1) {

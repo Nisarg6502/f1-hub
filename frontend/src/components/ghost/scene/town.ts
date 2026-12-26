@@ -55,7 +55,8 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
     // On a hill the back is a storey shorter than the front, not a storey taller.
     const foot = base + Math.min(highest - base, 4) * 0.5;
     const top = foot + height;
-    const seed = ((id * 0.61803398875) % 1) + 0.001;
+    // The whole part says how tall it is, for whoever lights it.
+    const seed = ((id * 0.61803398875) % 0.98) + 0.01 + Math.round(height + (style === "canopy" ? 0 : 0.7));
     const roll = (id * 0.7548776662) % 1;
     const choice = STYLE_WALLS[style];
     let wall = choice[Math.floor(roll * choice.length)];

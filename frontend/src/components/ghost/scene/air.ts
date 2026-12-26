@@ -136,7 +136,7 @@ export const AIR = /* glsl */ `
   uniform vec4 uLamps[${LAMPS}];
   uniform int uLampCount;
   const vec3 LAMP_TINT = vec3(1.0, 0.965, 0.90);
-  const float LAMP_POWER = 880.0;
+  const float LAMP_POWER = 1080.0;
 
   /** Colour of the air itself, looking along \`dir\`. */
   vec3 airColour(vec3 dir) {

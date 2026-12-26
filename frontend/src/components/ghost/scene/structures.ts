@@ -72,9 +72,9 @@ export function standMaterial(uniforms: WorldUniforms, seats: readonly string[])
 }
 
 /** Building fronts: photographs, or plaster with shutters and balconies, or sheds. */
-export function townMaterial(uniforms: WorldUniforms, sky: Texture, southern: boolean): MeshStandardMaterial {
+export function townMaterial(uniforms: WorldUniforms, sky: Texture, southern: boolean, neon: number): MeshStandardMaterial {
   const sizes = art.fronts.map(({ across, up }) => `vec2(${across.toFixed(1)}, ${up.toFixed(1)})`).join(", ");
-  return dress(new MeshStandardMaterial({ side: DoubleSide }), { ...uniforms, uSky: { value: sky } as IUniform<Texture> }, {
+  return dress(new MeshStandardMaterial({ side: DoubleSide }), { ...uniforms, uSky: { value: sky } as IUniform<Texture>, uNeon: { value: neon } }, {
     key: `town-${southern}`,
     glint: 0.4,
     vertexHead: PARTS,
@@ -88,6 +88,8 @@ export function townMaterial(uniforms: WorldUniforms, sky: Texture, southern: bo
       uniform sampler2DArray uFrontC;
       uniform sampler2DArray uFrontN;
       uniform sampler2D uSky;
+      uniform float uNeon;
+      vec3 hue(float h) { return clamp(abs(fract(h + vec3(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }
       const vec2 FRONT_SIZE[${art.fronts.length}] = vec2[](${sizes});
       float gPane;
       vec3 gInside;
@@ -97,7 +99,7 @@ export function townMaterial(uniforms: WorldUniforms, sky: Texture, southern: bo
       }`,
     colour: /* glsl */ `
       {
-        float gPart = vPart.x, seed = vPart.y;
+        float gPart = vPart.x, seed = fract(vPart.y), height = floor(vPart.y);
         vec2 p = vec2(vFace.x, -vFace.y), dx = dFdx(p), dy = dFdy(p);
         float slow = texture2D(uGrit, vFace / 19.0 + seed).g;
         float runs = texture2D(uGrit, vec2(vFace.x / 4.1, vFace.y / 53.0) + seed).r;
@@ -201,12 +203,36 @@ export function townMaterial(uniforms: WorldUniforms, sky: Texture, southern: bo
 
         // After dark some rooms are lit, most are not, and no two alike.
         float roll = gHash(cell + seed * vec2(917.0, 373.0));
-        float share = mix(0.12, 0.42, fract(seed * 7.3));
+        float share = mix(0.16, 0.50, fract(seed * 7.3)) + 0.12 * uNeon;
         float level = 0.12 + 0.88 * gPow(gHash(cell * 1.7 + seed * 51.0), 2.0);
         vec3 warm = mix(vec3(1.0, 0.62, 0.30), vec3(1.0, 0.86, 0.68), gHash(cell + 4.0));
         warm = mix(warm, vec3(0.74, 0.87, 1.0), step(0.72, fract(seed * 99.0)));
         float on = mix(share * 0.55, step(1.0 - share, roll) * level, detail);
-        gInside = (gInside + warm * gPane * on * 1.25) * (1.0 - uDay * 0.96);
+        gInside = (gInside + warm * gPane * on * 1.35) * (1.0 - uDay * 0.96);
+        if (uNeon > 0.0 && uLit > 0.0 && abs(vOut.y) < 0.5) {
+          // Towers wear their lights on the outside: a crown, lines up the corners
+          // of the floors, and here and there a wall that is one big screen.
+          vec3 tint = mix(hue(fract(seed * 5.9)), vec3(1.0, 0.86, 0.66), step(0.5, fract(seed * 43.0)));
+          float px = max(fwidth(vFace.y), 0.01);
+          float crown = smoothstep(height - 1.5 - px, height - 1.5, vFace.y) * step(0.30, fract(seed * 61.0)) * step(9.0, height);
+          float ribs = smoothstep(0.86, 0.94, cos(vFace.x * 0.7854)) * step(14.0, height) * step(0.62, fract(seed * 83.0));
+          float wash = exp(-vFace.y / 11.0) * step(0.35, fract(seed * 37.0)) * 0.35;
+          vec3 out_ = tint * (crown * 2.6 + ribs * 0.75 + wash) ;
+          float wide = 26.0;
+          float panel = step(16.0, height) * step(0.70, gHash(vec2(floor(vFace.x / wide), seed * 90.0))) * boxOf(vec2(mod(vFace.x, wide), vFace.y / height), vec2(3.0, 0.30), vec2(23.0, 0.82), vec2(px, px / height));
+          if (panel > 0.0) {
+            vec2 q = vFace / 21.0 + seed * 9.0;
+            float flow = texture2D(uGrit, q + vec2(uTime * 0.021, uTime * 0.013)).g;
+            float other = texture2D(uGrit, q.yx * 1.7 - uTime * 0.017).g;
+            vec3 show = mix(hue(seed * 3.0 + uTime * 0.03 + flow), hue(seed * 7.0 + other), smoothstep(0.42, 0.6, other)) * smoothstep(0.30, 0.62, flow + 0.25 * other);
+            float bars = 0.65 + 0.35 * sin(vFace.x * 0.8 + uTime * 2.0 + 6.0 * flow);
+            float dots = mix(step(0.2, fract(vFace.x * 4.0)) * step(0.2, fract(vFace.y * 4.0)), 0.64, smoothstep(0.05, 0.25, px));
+            out_ = mix(out_, show * bars * dots * 2.3, panel);
+            gPane *= 1.0 - panel;
+            gInside *= 1.0 - panel;
+          }
+          gInside += out_ * uNeon * uLit;
+        }
       }`,
     rough: "roughnessFactor = mix(clamp(gRough, 0.08, 1.0), gRough * 0.7, uWet); metalnessFactor = gMetal;",
     normal: LEAN,
@@ -240,7 +266,7 @@ export function roofMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
     head: `${GRIT}\n${SKIN}\n${PARTS_HEAD}`,
     colour: /* glsl */ `
       {
-        float gPart = vPart.x, seed = vPart.y;
+        float gPart = vPart.x, seed = fract(vPart.y);
         vec2 p = vec2(vFace.x, -vFace.y), dx = dFdx(p), dy = dFdy(p);
         float slow = texture2D(uGrit, vWorld.xz / 23.0 + seed).g;
         gMetal = 0.0;
@@ -286,6 +312,7 @@ export function bitMaterial(uniforms: WorldUniforms, boards: Texture, tunnel: bo
       ${PARTS_HEAD}
       uniform sampler2D uBoards;
       float gGlow;
+      float gFlag;
       float strands(float d, float every, float w) {
         float px = max(fwidth(d), 1e-5);
         float near = abs(fract(d / every + 0.5) - 0.5) * every;
@@ -296,7 +323,7 @@ export function bitMaterial(uniforms: WorldUniforms, boards: Texture, tunnel: bo
         float gPart = vPart.x, seed = vPart.y;
         vec2 p = vec2(vFace.x, -vFace.y), dx = dFdx(p), dy = dFdy(p);
         float slow = texture2D(uGrit, vec2(vFace.x / 11.0, vFace.y / 30.0) + seed).g;
-        gSlope = vec2(0.0); gMetal = 0.0; gRough = 0.8; gGlow = 0.0;
+        gSlope = vec2(0.0); gMetal = 0.0; gRough = 0.8; gGlow = 0.0; gFlag = 0.0;
         if (${is(BIT.concrete)}) {
           Skin s = ${skin("concrete", "p", "dx", "dy")};
           diffuseColor.rgb = s.tint * vec3(0.36, 0.35, 0.33) * (0.62 + 0.62 * slow);
@@ -333,6 +360,13 @@ export function bitMaterial(uniforms: WorldUniforms, boards: Texture, tunnel: bo
           float rib = cos(fract(vFace.y / 0.3) * 12.566);
           diffuseColor.rgb = vec3(0.42, 0.43, 0.44) * (0.7 + 0.4 * slow);
           gSlope = vec2(0.0, rib * 0.6); gMetal = 0.6; gRough = 0.42;
+        } else if (${is(BIT.flag)}) {
+          // A marshal's light panel: a grid of green lamps, for a clear track.
+          vec2 dot_ = fract(vFace * 14.0) - 0.5;
+          float seen = 1.0 - smoothstep(0.2, 0.7, fwidth(vFace.x) * 14.0);
+          diffuseColor.rgb = vec3(0.02);
+          gGlow = 0.02;
+          gFlag = mix(0.42, 1.0 - smoothstep(0.22, 0.42, length(dot_)), seen);
         } else if (${is(BIT.white)}) {
           diffuseColor.rgb = vec3(0.66, 0.66, 0.65); gRough = 0.4; gMetal = 0.1;
         } else {
@@ -343,7 +377,15 @@ export function bitMaterial(uniforms: WorldUniforms, boards: Texture, tunnel: bo
     normal: LEAN,
     emissive: tunnel
       ? "totalEmissiveRadiance += vec3(1.0, 0.80, 0.52) * gGlow;"
-      : "totalEmissiveRadiance += (gGlow > 1.0 ? 0.55 + 0.45 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + vPart.y + uTime * 0.05)) : diffuseColor.rgb) * gGlow * uLit;",
+      : "totalEmissiveRadiance += (gGlow > 1.0 ? 0.55 + 0.45 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + vPart.y + uTime * 0.05)) : diffuseColor.rgb) * gGlow * uLit + vec3(0.02, 1.0, 0.16) * gFlag * mix(2.2, 5.0, uDay);",
+    shade: tunnel ? `
+      {
+        // The inside of it. The outside has the weather it always had.
+        float inside = step(0.45, vPart.y);
+        goUnder(reflectedLight, diffuseColor.rgb, inside, vFace.x);
+        // Lamps wash the wall just under them.
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1.0, 0.76, 0.46) * inside * 0.9 * exp(-max(4.9 - vFace.y, 0.0) * 1.1) * step(abs(vOut.y), 0.5);
+      }` : undefined,
     out: DIM,
   });
 }
@@ -373,6 +415,45 @@ export function sphereMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
         vec2 puck = vec2(atan(n.z, n.x) * 120.0, asin(clamp(n.y, -1.0, 1.0)) * 120.0);
         float dots = mix(smoothstep(0.48, 0.30, length(fract(puck) - 0.5)) * 1.9, 0.55, smoothstep(0.2, 0.6, length(fwidth(puck))));
         totalEmissiveRadiance += seen * dots * mix(2.6, 1.1, uDay) * (1.0 - 0.9 * uMap);
+      }`,
+    lamps: false,
+    out: DIM,
+  });
+}
+
+/** Parked cars and yachts: paint of their own colour, glass, rubber, teak. */
+export function trimMaterial(uniforms: WorldUniforms, afloat: boolean): MeshStandardMaterial {
+  return dress(new MeshStandardMaterial({ side: DoubleSide }), uniforms, {
+    key: `trim-${afloat}`,
+    glint: 0.8,
+    vertexHead: "attribute vec2 aPart; attribute vec3 aTint; flat varying float vPiece; flat varying vec3 vTint; uniform float uTime;",
+    vertexMain: `vPiece = aPart.x; vTint = aTint; ${afloat ? "transformed.y += 0.006 * sin(uTime * 0.9 + instanceMatrix[3].x) + position.z * 0.02 * sin(uTime * 0.7 + instanceMatrix[3].z);" : ""}`,
+    head: `${GRIT}\nflat varying float vPiece; flat varying vec3 vTint;`,
+    colour: /* glsl */ `
+      {
+        diffuseColor.rgb = vPiece < 0.5 ? vTint : vPiece < 1.5 ? vec3(0.012, 0.015, 0.018) : vPiece < 2.5 ? vec3(0.018) : vPiece < 3.5 ? vec3(0.34, 0.23, 0.13) : vec3(0.7);
+        if (vPiece < 0.5) diffuseColor.rgb *= 0.86 + 0.2 * texture2D(uGrit, vWorld.xz / 7.0).g;
+      }`,
+    rough: "roughnessFactor = vPiece < 0.5 ? 0.24 : vPiece < 1.5 ? 0.06 : 0.75; metalnessFactor = 0.0;",
+    emissive: afloat
+      ? "totalEmissiveRadiance += vec3(1.0, 0.78, 0.5) * uLit * (vPiece > 0.5 && vPiece < 1.5 ? 0.55 : vPiece > 3.5 ? 2.0 : 0.0);"
+      : undefined,
+    out: DIM,
+  });
+}
+
+/** A big screen: bright enough to read in the sun, and a grid of lamps up close. */
+export function screenMaterial(uniforms: WorldUniforms, picture: Texture): MeshStandardMaterial {
+  return dress(new MeshStandardMaterial({ color: "#050506", roughness: 0.5, side: DoubleSide }), { ...uniforms, uPicture: { value: picture } }, {
+    key: "screen",
+    vertexHead: "varying vec2 vAt;",
+    vertexMain: "vAt = uv;",
+    head: `${GRIT}\nuniform sampler2D uPicture; varying vec2 vAt;`,
+    emissive: /* glsl */ `
+      {
+        vec2 lamp = fract(vAt * vec2(256.0, 145.0)) - 0.5;
+        float dots = mix(1.6 * (1.0 - smoothstep(0.30, 0.50, length(lamp))), 1.0, smoothstep(0.15, 0.6, fwidth(vAt.x) * 256.0));
+        totalEmissiveRadiance += texture2D(uPicture, vAt).rgb * dots * mix(1.15, 3.1, uDay);
       }`,
     lamps: false,
     out: DIM,

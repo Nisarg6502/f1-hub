@@ -45,6 +45,10 @@ export interface GhostSurroundings {
   stands: GhostStand[];
   rails: { k: number; p: number[] }[];
   trees_dm: number[];
+  /** Threes: east, north, and bearing in degrees anticlockwise from east. */
+  cars: number[];
+  /** Fours: the same, and how long. */
+  boats: number[];
   waters: { u: number; p: number[]; holes: number[][] }[];
   bridges: { p: [number, number]; way: [number, number]; w: number; s: number; foot: boolean }[];
   /** Stretches of the lap in a tunnel, metres. `to` can run past the line. */

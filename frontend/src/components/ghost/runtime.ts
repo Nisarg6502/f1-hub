@@ -169,6 +169,8 @@ export class GhostRuntime {
 
   /** Lap clock, seconds. Negative before the line. */
   t = -RUN_IN;
+  /** How far into a tunnel the car being watched is, 0 to 1. */
+  cover = 0;
   /** Bumped whenever time jumps, so cameras cut instead of swinging. */
   cut = 0;
   /** Wall-clock seconds since the page opened. Never pauses. */

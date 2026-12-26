@@ -6,7 +6,7 @@ import type { Ground } from "./ground";
 import { Solid, type Point } from "./solids";
 
 /** What the pieces are made of. The material reads these. */
-export const BIT = { concrete: 0, steel: 1, banner: 2, lamp: 3, fence: 4, hedge: 5, rail: 6, white: 7 } as const;
+export const BIT = { concrete: 0, steel: 1, banner: 2, lamp: 3, fence: 4, hedge: 5, rail: 6, white: 7, flag: 8 } as const;
 
 /** Bridges over the lap. Footbridges carry a banner; roads carry on past the fence. */
 export function buildBridges(map: GhostSurroundings, road: Road, ground: Ground): Solid {
@@ -66,6 +66,13 @@ export interface Tunnel {
 /** Where the lap goes under cover, and how high the ceiling is. */
 export const tunnelsOf = (map: GhostSurroundings | null): Tunnel[] =>
   (map?.tunnels ?? []).map(([from, to]) => ({ from, to, height: to - from > 120 ? 5.4 : 6 }));
+
+/** 0 in the open, 1 well inside a tunnel. */
+export function coverAt(tunnels: readonly Tunnel[], s: number): number {
+  let cover = 0;
+  for (const { from, to } of tunnels) cover = Math.max(cover, Math.min(1, Math.max(0, (s - from) / 14)) * Math.min(1, Math.max(0, (to - s) / 14)));
+  return cover;
+}
 
 /** Walls, a ceiling and a line of lamps down each side of it. */
 export function buildTunnels(tunnels: readonly Tunnel[], road: Road): { shell: Solid; lamps: Solid } {

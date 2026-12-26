@@ -34,6 +34,7 @@ export interface WorldUniforms extends AirUniforms {
   /** What the wet road reflects, drawn from under it. */
   uMirrorMap: IUniform<Texture | null>;
   uMirrorMatrix: IUniform<Matrix4>;
+  uTunnels: IUniform<Vector2[]>;
   /** How much a dry road gives back at a low angle: rubber and years of polish. */
   uSheen: IUniform<number>;
   /** 0 when there is no such picture. */
@@ -64,6 +65,7 @@ export function createWorldUniforms(air: AirUniforms, skins: Skins, length: numb
     uMirrorMatrix: { value: matrix },
     uMirrorOn: { value: 0 },
     uSheen: { value: 0 },
+    uTunnels: { value: [new Vector2(-1e6, -1e6), new Vector2(-1e6, -1e6)] },
     uMirrorTexel: { value: new Vector2(1, 1) },
   };
 }
@@ -91,6 +93,23 @@ export const GRIT = /* glsl */ `
     vec4 a = texture2D(uGrit, p / size);
     vec4 b = texture2D(uGrit, mat2(0.829, 0.559, -0.559, 0.829) * p / (size * 3.7));
     return vec4(mix(a.r, b.r, 0.35), a.g * 0.5 + b.g * 0.5, (a.ba - 0.502) * 2.0);
+  }
+  /** Stretches of the lap in a tunnel, metres from the line. */
+  uniform vec2 uTunnels[2];
+  /** 1 well inside one of them. */
+  float coverAt(float dist) {
+    float c = 0.0;
+    for (int i = 0; i < 2; i++) c = max(c, smoothstep(uTunnels[i].x - 3.0, uTunnels[i].x + 16.0, dist) * (1.0 - smoothstep(uTunnels[i].y - 16.0, uTunnels[i].y + 3.0, dist)));
+    return c;
+  }
+  /** Under cover: no sky and no sun, only the lamps along the ceiling. */
+  void goUnder(inout ReflectedLight light, vec3 colour, float cover, float dist) {
+    if (cover <= 0.0) return;
+    float lamps = 0.72 + 0.28 * cos(6.28318 * dist / 6.4);
+    light.directDiffuse *= 1.0 - cover;
+    light.directSpecular *= 1.0 - cover;
+    light.indirectDiffuse = mix(light.indirectDiffuse, colour * vec3(1.0, 0.78, 0.50) * 0.62 * lamps, cover);
+    light.indirectSpecular = mix(light.indirectSpecular, vec3(1.0, 0.80, 0.55) * 0.012 * lamps, cover);
   }
   /** Tilt a surface that faces up by a slope given in world x and z. */
   vec3 tilt(vec3 n, vec2 slope) {
@@ -139,6 +158,7 @@ export function roadMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
       varying float vLat;
       varying vec4 vRoad;
       varying vec3 vPole;
+      float broadOf(vec2 p) { return texture2D(uGrit, p / 61.0).g; }
       float gRough;
       float gFilm;
       vec2 gSlope;
@@ -183,7 +203,7 @@ export function roadMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
         vec3 tarmac = mix(vec3(0.092, 0.091, 0.092), vec3(0.158, 0.154, 0.147), smoothstep(0.25, 0.75, broad.g * 0.75 + laid * 0.25));
         tarmac *= dot(stone.tint, vec3(0.33)) * (0.86 + 0.28 * fine.r);
         float lane = abs(fract((vLat + 40.0) / 4.6) - 0.5) * 4.6;
-        tarmac *= 1.0 - 0.34 * line(lane, -0.03, 0.03);
+        tarmac *= 1.0 - 0.16 * line(lane, -0.025, 0.025) * smoothstep(0.35, 0.6, fine.g + 0.2);
         // Cracks sealed with tar, wandering.
         float seam = abs(vLat - vRoad.z * 0.3 + 1.7 * sin(vDist / 21.0 + 2.0 * broad.g) + 6.0 * (gHash(vec2(floor(vDist / 97.0), 3.0)) - 0.5));
         tarmac *= 1.0 - 0.30 * line(seam, -0.015, 0.012 + 0.03 * fine.g) * step(0.78, gHash(vec2(floor(vDist / 97.0), 11.0)));
@@ -313,6 +333,14 @@ export function roadMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
           reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, seen * shine * sheen, uMirrorOn);
         }
         reflectedLight.indirectSpecular *= mix(0.55, 1.0, uWet);
+        // Hot tarmac a long way off: the air bends the sky down onto it.
+        float skim = 1.0 - saturate(dot(normalize(geometryNormal), geometryViewDir));
+        float haze = smoothstep(0.984, 0.998, skim) * uDay * (1.0 - uWet) * (1.0 - smoothstep(0.6, 0.9, uCloud));
+        if (haze > 0.0) {
+          float shimmer = 0.55 + 0.45 * sin(vDist * 0.9 + uTime * 7.0 + 3.0 * broadOf(vWorld.xz));
+          reflectedLight.indirectSpecular += mix(uHorizon, uZenith, 0.25) * haze * shimmer * 0.55;
+        }
+        goUnder(reflectedLight, diffuseColor.rgb, coverAt(vDist), vDist);
       }`,
   });
 }
@@ -327,12 +355,14 @@ export function kerbMaterial(uniforms: WorldUniforms, colours: readonly [string,
     vertexMain: "vDist = aDist; vEdge = aEdge;",
     head: /* glsl */ `
       ${GRIT}
+      ${SKIN}
       uniform vec3 uKerbA;
       uniform vec3 uKerbB;
       uniform float uPool;
       varying float vDist;
       varying float vEdge;
-      vec4 gFine;`,
+      vec4 gFine;
+      vec2 gStone;`,
     colour: /* glsl */ `
       {
         gFine = grit(vWorld.xz, 1.3);
@@ -341,9 +371,15 @@ export function kerbMaterial(uniforms: WorldUniforms, colours: readonly [string,
         float band = smoothstep(0.5 - fw, 0.5 + fw, phase) * (1.0 - smoothstep(1.0 - fw, 1.0, phase));
         band = mix(band, 0.5, clamp(fw * 1.6 - 0.3, 0.0, 1.0));
         vec3 col = mix(uKerbA, uKerbB, band);
+        vec2 at = vWorld.xz;
+        Skin stone = ${skin("concrete", "at", "dFdx(at)", "dFdy(at)", { scale: 0.7 })};
+        // Paint on concrete: thin on the ridges, gone where it has been hit hardest.
+        float worn = smoothstep(0.50, 0.72, gFine.r * 0.55 + gFine.g * 0.5 + 0.16 * (1.0 - vEdge));
+        col = mix(col * (0.72 + 0.34 * stone.tint.g), vec3(0.30, 0.285, 0.265) * stone.tint, worn * 0.62);
+        gStone = stone.slope;
         // Tyres drag rubber over the near edge and knock the paint off the ridges.
         float black = (1.0 - smoothstep(0.1, 0.75, vEdge)) * (0.30 + 0.5 * texture2D(uGrit, vec2(vEdge, vDist / 40.0)).g);
-        col = mix(col, vec3(0.045), clamp(black, 0.0, 0.6));
+        col = mix(col, vec3(0.040), clamp(black * 1.25, 0.0, 0.72));
         col *= 0.62 + 0.5 * gFine.r;
         diffuseColor.rgb = col * mix(1.0, 0.62, uWet) * (1.0 - uMap * 0.6);
       }`,
@@ -352,9 +388,10 @@ export function kerbMaterial(uniforms: WorldUniforms, colours: readonly [string,
       {
         // Ridged across, as the rulebook has it.
         float ridge = cos(vDist * 25.0) * (1.0 - smoothstep(0.03, 0.10, fwidth(vDist)));
-        normal = tilt(normal, gFine.ba * 0.3 * (1.0 - 0.7 * uWet) + vec2(ridge * 0.16));
+        normal = tilt(normal, (gFine.ba * 0.2 + gStone * 0.7) * (1.0 - 0.7 * uWet) + vec2(ridge * 0.20));
       }`,
-    shade: `reflectedLight.indirectDiffuse += diffuseColor.rgb * distantLamps(vWorld, gPow(0.5 + 0.5 * cos(6.28318 * (vDist / uPool - 0.5)), 1.6)) * RECIPROCAL_PI;`,
+    shade: `reflectedLight.indirectDiffuse += diffuseColor.rgb * distantLamps(vWorld, gPow(0.5 + 0.5 * cos(6.28318 * (vDist / uPool - 0.5)), 1.6)) * RECIPROCAL_PI;
+      goUnder(reflectedLight, diffuseColor.rgb, coverAt(vDist), vDist);`,
   });
 }
 
@@ -416,7 +453,7 @@ export function wallMaterial(uniforms: WorldUniforms, boards: Texture, street: b
         float run = step(${street ? "0.40" : "0.58"}, gHash(vec2(floor(at / 5.0), 9.0 + side)));
         float up = (vUp - 0.08) / max(tall - 0.14, 0.1);
         // Printed on the side you race past. Behind, it is a barrier like any other.
-        gBoard = run * step(0.0, up) * step(up, 1.0) * (gl_FrontFacing == (side > 0.0) ? 1.0 : 0.0);
+        gBoard = run * step(0.0, up) * step(up, 1.0) * (gl_FrontFacing == (side < 0.0) ? 1.0 : 0.0);
         if (gBoard > 0.0) {
           float pick = floor(gHash(vec2(floor(at), 3.0 + side)) * ${(BOARD_COLUMNS * BOARD_ROWS).toFixed(1)});
           float along = side > 0.0 ? 1.0 - fract(at) : fract(at);
@@ -437,6 +474,7 @@ export function wallMaterial(uniforms: WorldUniforms, boards: Texture, street: b
     rough: "roughnessFactor = mix(gRough, gRough * 0.45, uWet); metalnessFactor = gMetal;",
     normal: "normal = normalize(normal + (viewMatrix * vec4(gLean.x, gRib - gLean.y, gLean.x, 0.0)).xyz);",
     emissive: "totalEmissiveRadiance += diffuseColor.rgb * gBoard * uLit * 0.55;",
+    shade: "goUnder(reflectedLight, diffuseColor.rgb, coverAt(vDist), vDist);",
     out: DIM,
   });
 }
@@ -449,14 +487,17 @@ export function cushionMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
     vertexHead: "attribute float aDist; attribute float aEdge; attribute vec2 aSpan; varying float vDist; varying float vUp; varying vec2 vSpan;",
     vertexMain: "vDist = aDist; vSpan = aSpan; vUp = aEdge * aSpan.x;",
     head: `${GRIT}
-varying float vDist; varying float vUp; varying vec2 vSpan; vec2 gLean;`,
+varying float vDist; varying float vUp; varying vec2 vSpan;`,
     colour: /* glsl */ `
       {
         float at = fract(vDist / 1.5), id = floor(vDist / 1.5);
         float px = max(fwidth(vDist / 1.5), 1e-4);
         float top = step(1.5, abs(vSpan.y));
-        vec3 red = vec3(0.50, 0.030, 0.026), white = vec3(0.66, 0.66, 0.63), blue = vec3(0.045, 0.105, 0.30);
-        vec3 col = mix(red, mix(white, blue, step(1.5, mod(id, 4.0)) * step(mod(id, 4.0), 2.5)), step(0.5, mod(id, 2.0)));
+        vec3 red = vec3(0.30, 0.026, 0.024), white = vec3(0.47, 0.47, 0.45), blue = vec3(0.040, 0.075, 0.19);
+        // Whatever order they came off the lorry in.
+        float roll = gHash(vec2(id, 6.0));
+        vec3 col = roll < 0.34 ? red : roll < 0.62 ? white : roll < 0.86 ? blue : vec3(0.10, 0.105, 0.11);
+        col *= 0.82 + 0.3 * gHash(vec2(id, 9.0));
         float edge = min(at, 1.0 - at) * 1.5;
         col *= mix(0.30, 1.0, smoothstep(0.0, 0.05 + px, edge));
         // Straps, scuffs, and the dirt it stands in.
@@ -464,7 +505,6 @@ varying float vDist; varying float vUp; varying vec2 vSpan; vec2 gLean;`,
         col = mix(col, vec3(0.03), strap * 0.85);
         vec4 fine = texture2D(uGrit, vec2(vDist, vUp) / 3.1);
         col *= (0.70 + 0.42 * fine.g) * (0.86 + 0.24 * fine.r) * mix(mix(0.55, 1.0, smoothstep(0.3, 0.8, vUp)), 1.0, top);
-        gLean = vec2((smoothstep(0.0, 0.12, at) - smoothstep(0.88, 1.0, at) - 1.0 + 2.0 * step(0.5, at)) * 0.0, 0.0);
         diffuseColor.rgb = col;
       }`,
     rough: "roughnessFactor = mix(0.55, 0.25, uWet);",

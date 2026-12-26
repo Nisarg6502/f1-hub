@@ -208,19 +208,24 @@ def survey(circuit: str, payload: dict) -> dict:
     rails = sr.far_rails(osm, place, road, sr.corridor_mask(canvas, road, wall, 1.8), canvas)
     trees = sr.tree_spots(osm, place, canvas, road, blocked)
     marks = sr.landmarks(osm, areas, place)
+    solid = blocked.copy()
+    for block in blocks:
+        canvas.fill(solid, block["ring"])
+    cars = sr.parked_cars(areas, road, canvas, solid)
+    boats = sr.moored_boats(osm, place, road, ground["water"], canvas)
     shift = float(np.hypot(*place.shift.T).max())
     print(
         f"{circuit}: wall mapped {100 * known[-1].mean():.0f}% L {100 * known[1].mean():.0f}% R, "
         f"median {np.median(wall[-1]):.1f}/{np.median(wall[1]):.1f} m, most {max(wall[-1].max(), wall[1].max()):.0f} m; "
         f"map moved up to {shift:.1f} m; {len(blocks)} buildings {len(stands)} stands {tally}; "
         f"{len(bridges)} bridges, tunnels {[(round(a), round(b)) for a, b in tunnels]}; {len(rails)} rails, {len(trees)} trees, "
-        f"{[m['kind'] for m in marks]}, {len(pools)} waters at {[round(p['level'], 1) for p in pools][:4]}; ground % " + ", ".join(f"{k} {100 * (v > 127).mean():.1f}" for k, v in ground.items()),
+        f"{[m['kind'] for m in marks]}, {len(cars)} parked, {len(boats)} boats, {len(pools)} waters at {[round(p['level'], 1) for p in pools][:4]}; ground % " + ", ".join(f"{k} {100 * (v > 127).mean():.1f}" for k, v in ground.items()),
         flush=True,
     )
     return {
         "road": road, "canvas": canvas, "ground": ground, "wall": wall, "kind": kind, "known": known, "blocks": blocks,
         "stands": stands, "bridges": bridges, "tunnels": tunnels, "rails": rails, "trees": trees, "marks": marks, "box": box,
-        "terrain": near, "country": country, "pools": pools,
+        "terrain": near, "country": country, "pools": pools, "cars": cars, "boats": boats,
     }
 
 
@@ -267,6 +272,9 @@ def write(circuit: str, path: Path, payload: dict, found: dict) -> None:
         "stands": [{"h": int(round(s["h"] * 10)), "roof": s["roof"], "p": dm(s["front"]), "d": dm(s["depth"])} for s in found["stands"]],
         "rails": [{"k": RAILS.index(r["kind"]), "p": dm(r["line"])} for r in found["rails"]],
         "trees_dm": dm(found["trees"]),
+        # Bearings in whole degrees, anticlockwise from east.
+        "cars": [int(v) for e, n, a in found["cars"] for v in (round(e * 10), round(n * 10), round(math.degrees(a)) % 360)],
+        "boats": [int(v) for e, n, a, size in found["boats"] for v in (round(e * 10), round(n * 10), round(math.degrees(a)) % 360, round(size * 10))],
         "waters": [{"u": round(p["level"], 2), "p": dm(p["ring"]), "holes": [dm(h) for h in p["holes"]]} for p in found["pools"]],
         "bridges": [{"p": dm(b["at"]), "way": unit(b["way"]), "w": int(round(b["wide"] * 10)), "s": round(b["s"], 1), "foot": bool(b["foot"])} for b in found["bridges"]],
         "tunnels": [[round(a, 1), round(b, 1)] for a, b in found["tunnels"]],

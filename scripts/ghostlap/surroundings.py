@@ -797,7 +797,8 @@ def over_the_road(osm: Osm, place: Placer, road: Road, bridge_m: float = 45.0) -
         line = place.line(refs)
         if len(line) < 2:
             continue
-        under = tags.get("tunnel") in {"yes", "building_passage", "covered"} or tags.get("covered") == "yes"
+        # Suzuka is marked "covered" for two hundred metres because it passes under itself.
+        under = tags.get("tunnel") in {"yes", "building_passage", "covered"} or (tags.get("covered") == "yes" and tags.get("highway") != "raceway")
         if under and tags.get("highway") not in {None, "service", "footway", "steps", "corridor", "path", "cycleway"}:
             dense = densify(line, 2.0)
             along = np.gradient(dense, axis=0)
@@ -1009,3 +1010,88 @@ def water_bodies(mask: np.ndarray, canvas: Canvas, heights, road: Road, least_m2
                 rings.setdefault(int(tree[0][index][3]), {"ring": None, "holes": [], "level": level})["holes"].append(ring)
         out.extend(body for body in rings.values() if body["ring"] is not None)
     return out
+
+
+def parked_cars(areas: list[Area], road: Road, canvas: Canvas, blocked: np.ndarray, most: int = 1500, reach: float = 330.0) -> np.ndarray:
+    """Cars in the car parks: (n, 3) of east, north and bearing in radians.
+
+    In rows along the longest side, two rows to an aisle, as people park.
+    """
+    rng = np.random.default_rng(len(areas))
+    out = []
+    for area in areas:
+        tags = area.tags
+        if tags.get("amenity") != "parking" or tags.get("parking") in {"underground", "multi-storey", "rooftop"} or tags.get("building"):
+            continue
+        ring = area.outer
+        if abs(ring_area(ring[:, 0], ring[:, 1])) < 220 or road.tree.query(ring)[0].min() > reach:
+            continue
+        closed = np.vstack([ring, ring[:1]])
+        sides = np.diff(closed, axis=0)
+        way = sides[np.argmax(np.hypot(*sides.T))]
+        way = way / np.hypot(*way)
+        across = np.array([-way[1], way[0]])
+        a, b = ring @ way, ring @ across
+        low, high = ring.min(axis=0) - 4, ring.max(axis=0) + 4
+        small = Canvas((low[0], low[1], high[0], high[1]), 0.5)
+        mask = small.blank()
+        small.fill(mask, ring, area.inners)
+        mask = cv2.erode(mask, np.ones((7, 7), np.uint8))
+        rows = np.arange(b.min() + 3.0, b.max() - 2.0, 16.5)
+        for row in rows:
+            for offset, turn in ((0.0, 0.0), (5.2, math.pi)):
+                spots = np.arange(a.min() + 1.6, a.max() - 1.2, 2.65)
+                points = way * spots[:, None] + across * (row + offset)
+                keep = (small.at(mask, points) > 127) & (rng.random(len(points)) < 0.78) & (canvas.at(blocked, points) == 0)
+                points = points[keep]
+                heading = math.atan2(across[1], across[0]) + turn
+                out.append(np.column_stack([points, np.full(len(points), heading)]))
+    if not out:
+        return np.zeros((0, 3))
+    cars = np.vstack(out)
+    away = road.tree.query(cars[:, :2])[0]
+    return cars[(away < reach) & (away > 12)][np.argsort(away[(away < reach) & (away > 12)])][:most]
+
+
+def moored_boats(osm: Osm, place: Placer, road: Road, water: np.ndarray, canvas: Canvas, most: int = 260) -> np.ndarray:
+    """Boats at piers and along quays: (n, 4) of east, north, bearing and length."""
+    room = cv2.distanceTransform((water > 127).astype(np.uint8), cv2.DIST_L2, 5) * canvas.res
+    rng = np.random.default_rng(int(water.sum() % 9973))
+    lines = [(place.line(refs), 1.0) for refs, tags in osm.ways.values()
+             if tags.get("man_made") in {"pier", "quay"} or tags.get("floating") == "yes" or tags.get("mooring") in {"yes", "private", "commercial"}]
+    # Where the lap itself runs along a harbour, the biggest boats are beside it.
+    edge = cv2.findContours((water > 127).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]
+    if lines:
+        for contour in edge:
+            at = contour[:, 0, :].astype(float)
+            shore = np.stack([canvas.e0 + (at[:, 0] + 0.5) * canvas.res, canvas.n1 - (at[:, 1] + 0.5) * canvas.res], axis=1)
+            near = road.tree.query(shore)[0] < 45
+            labels, count = ndimage.label(near)
+            for k in range(1, count + 1):
+                piece = shore[labels == k][::6]
+                if len(piece) > 6:
+                    lines.append((piece, 1.8))
+    out: list[tuple[float, float, float, float]] = []
+    taken: list[np.ndarray] = []
+    for line, scale in lines:
+        if len(line) < 2:
+            continue
+        dense = densify(line, 1.0)
+        along = np.gradient(dense, axis=0)
+        along /= np.maximum(np.hypot(*along.T)[:, None], 1e-9)
+        for side in (-1, 1):
+            k = 3
+            while k < len(dense) - 2:
+                length = float(rng.uniform(9, 17)) * scale
+                out_ = np.array([along[k][1], -along[k][0]]) * side
+                middle = dense[k] + out_ * (length / 2 + 2.4)
+                ends = np.stack([middle - out_ * length * 0.42, middle, middle + out_ * length * 0.42])
+                inside = (ends[:, 0] > canvas.e0) & (ends[:, 0] < canvas.e1) & (ends[:, 1] > canvas.n0) & (ends[:, 1] < canvas.n1)
+                wide = length * 0.27
+                if inside.all() and canvas.at(room, ends).min() > wide * 0.45 and rng.random() < 0.86 and road.tree.query(middle)[0] < 600:
+                    if all(np.hypot(*(middle - other)) > wide + 1.0 for other in taken[-80:]):
+                        out.append((middle[0], middle[1], math.atan2(out_[1], out_[0]), length))
+                        taken.append(middle)
+                k += max(3, int(wide + 1.6))
+    out.sort(key=lambda b: float(road.tree.query(np.array(b[:2]))[0]))
+    return np.array(out[:most]).reshape(-1, 4)

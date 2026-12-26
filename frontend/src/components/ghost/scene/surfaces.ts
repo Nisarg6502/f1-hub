@@ -56,7 +56,7 @@ const SOIL = /* glsl */ `
     s.hard = mix(s.hard, hard, share);
   }
   /** \`wild\` is 0 beside the road and 1 in open country; \`mown\` a stripe, -1 to 1. */
-  Soil soilAt(vec2 p, float wild, float mown) {
+  Soil soilAt(vec2 p, float wild, float mown, float steep) {
     vec2 dx = dFdx(p), dy = dFdy(p);
     vec4 fine = textureGrad(uGrit, p / 5.3, dx / 5.3, dy / 5.3);
     float slow = textureGrad(uGrit, p / 61.0, dx / 61.0, dy / 61.0).g;
@@ -93,6 +93,14 @@ const SOIL = /* glsl */ `
       if (grass < 0.99) {
         // In a town, whatever nobody has mapped is pavement or yard.
         lay(s, ${skin("pavers", "p", "dx", "dy")}, mix(vec3(0.17, 0.162, 0.150), vec3(0.25, 0.240, 0.222), slow), 0.6, 0.8, 1.0 - grass);
+        // Nobody paves a cliff. It is scrub, with the rock showing through.
+        float cliff = smoothstep(0.045, 0.13, steep + (fine.g - 0.5) * 0.05) * (1.0 - grass) * (1.0 - paving);
+        if (cliff > 0.01) {
+          float bush = smoothstep(0.40, 0.58, slow * 0.55 + fine.g * 0.45);
+          vec4 leaves = textureGrad(uGrit, p / 9.0, dx / 9.0, dy / 9.0);
+          lay(s, ${skin("litter", "p", "dx", "dy")}, mix(uSoil * 2.6, uTrees * (0.5 + 1.5 * leaves.r), bush), 1.6, 0.0, cliff);
+          s.slope = mix(s.slope, (leaves.ba - 0.502) * 4.0, cliff * bush);
+        }
       }
       if (paving > 0.01) lay(s, ${skin("pavers", "p", "dx", "dy")}, vec3(0.235, 0.225, 0.208) * mix(0.8, 1.15, slow), 0.6, 0.8, paving);
       if (wood > 0.01) {
@@ -129,12 +137,12 @@ export function groundMaterial(uniforms: WorldUniforms, land: LandUniforms, reli
   return dress(new MeshStandardMaterial({ roughness: 1 }), { ...uniforms, ...land, uInterval: { value: interval } }, {
     key: "ground",
     glint: 0.10,
-    vertexHead: "attribute float aWild; varying float vWild;",
-    vertexMain: "vWild = aWild;",
-    head: `${GRIT}\n${SKIN}\n${SOIL}\nuniform float uInterval; varying float vWild; Soil gSoil;`,
+    vertexHead: "attribute float aWild; varying float vWild; varying vec3 vUpward;",
+    vertexMain: "vWild = aWild; vUpward = normal;",
+    head: `${GRIT}\n${SKIN}\n${SOIL}\nuniform float uInterval; varying float vWild; varying vec3 vUpward; Soil gSoil;`,
     colour: /* glsl */ `
       {
-        gSoil = soilAt(vWorld.xz, vWild, sin(vWorld.x * 0.55 + vWorld.z * 0.32));
+        gSoil = soilAt(vWorld.xz, vWild, sin(vWorld.x * 0.55 + vWorld.z * 0.32), 1.0 - normalize(vUpward).y);
         // The lake is drawn lower down, with a bank to it.
         if (gSoil.water > 0.5) discard;
         ${WET_SOIL}
@@ -178,7 +186,7 @@ export function vergeMaterial(uniforms: WorldUniforms, land: LandUniforms, look:
     colour: /* glsl */ `
       {
         vec2 p = vWorld.xz;
-        gSoil = soilAt(p, 0.0, smoothstep(-0.25, 0.25, sin(vDist * 0.42)) * 2.0 - 1.0);
+        gSoil = soilAt(p, 0.0, smoothstep(-0.25, 0.25, sin(vDist * 0.42)) * 2.0 - 1.0, 0.0);
         vec2 dx = dFdx(p), dy = dFdy(p);
         vec4 fine = textureGrad(uGrit, p / 5.3, dx / 5.3, dy / 5.3);
         float slow = textureGrad(uGrit, p / 61.0, dx / 61.0, dy / 61.0).g;
@@ -201,7 +209,8 @@ export function vergeMaterial(uniforms: WorldUniforms, land: LandUniforms, look:
       }`,
     rough: "roughnessFactor = clamp(gSoil.rough, 0.2, 1.0); metalnessFactor = 0.0;",
     normal: "normal = tilt(normal, gSoil.slope);",
-    shade: `reflectedLight.indirectDiffuse += diffuseColor.rgb * distantLamps(vWorld, gPow(0.5 + 0.5 * cos(6.28318 * (vDist / uPool - 0.5)), 1.6)) * RECIPROCAL_PI;`,
+    shade: `reflectedLight.indirectDiffuse += diffuseColor.rgb * distantLamps(vWorld, gPow(0.5 + 0.5 * cos(6.28318 * (vDist / uPool - 0.5)), 1.6)) * RECIPROCAL_PI;
+      goUnder(reflectedLight, diffuseColor.rgb, coverAt(vDist), vDist);`,
     out: DIM,
   });
 }

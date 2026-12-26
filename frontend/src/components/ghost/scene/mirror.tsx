@@ -60,7 +60,7 @@ export function Mirror({ runtime, uniforms, size, on }: {
     k.point.set(frame.x, frame.y, frame.z);
     k.eye.setFromMatrixPosition(main.matrixWorld);
     const above = k.eye.clone().sub(k.point).dot(k.normal);
-    const wanted = on && out.uWet.value > 0 && runtime.mapView === 0 && above > 0.05;
+    const wanted = on && (out.uWet.value > 0 || out.uSheen.value > 0) && runtime.mapView === 0 && above > 0.05;
     out.uMirrorOn.value = wanted ? 1 : 0;
     if (!wanted) return;
 

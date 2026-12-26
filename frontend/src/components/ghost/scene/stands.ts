@@ -204,14 +204,18 @@ export function buildStands(stands: readonly Stand[], ground: Ground, seed: () =
   return { frame: frame.build(), people: people.build(), lights: lights.build(), any: !frame.empty };
 }
 
-/** Its footprint, for anything that has to keep out of the way. */
-export function footprint(stand: Stand): number[] {
+/** Its footprint, and as far in front as it needs to see, for anything that has to keep out of the way. */
+export function footprint(stand: Stand, clear = 0): number[] {
   const n = stand.front.length;
   const back = stand.front.map((p, i) => {
     const a = stand.front[Math.max(0, i - 1)], b = stand.front[Math.min(n - 1, i + 1)];
     const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
     return { x: p.x + ((b.z - a.z) / l) * stand.depth[i], z: p.z - ((b.x - a.x) / l) * stand.depth[i] };
   });
-  return [...stand.front, ...back.reverse()].flatMap((p) => [p.x, p.z]);
+  const front = clear === 0 ? stand.front : stand.front.map((p, i) => {
+    const l = stand.depth[i] || 1, q = back[i];
+    return { x: p.x + ((p.x - q.x) / l) * clear, z: p.z + ((p.z - q.z) / l) * clear };
+  });
+  return [...front, ...back.reverse()].flatMap((p) => [p.x, p.z]);
 }
 

@@ -35,13 +35,15 @@ export interface Mood {
   built: number;
   bare: number;
   water: string;
+  /** How much the buildings show off after dark. */
+  neon: number;
 }
 
 const RED: Mood["kerbs"] = ["#b3141b", "#e4e2dc"];
 const PARK: Mood = {
   land: { lawn: "#5f7038", dry: "#8c8458", meadow: "#666d3c", gravel: "#b7a27a", soil: "#4c4029", trees: "#36442a", urban: 0 },
   trees: ["oak", "beech", "oak", "beech", "poplar"], wooded: 0.55, kerbs: RED, paint: null,
-  southern: false, downtown: false, built: 0.25, bare: 0, water: "#141c18",
+  southern: false, downtown: false, built: 0.25, bare: 0, water: "#141c18", neon: 0,
 };
 const FOREST: Mood = {
   ...PARK, land: { ...PARK.land, lawn: "#5a6b38", meadow: "#5d673a", soil: "#43381f", trees: "#28351f" },
@@ -71,8 +73,8 @@ const BY_CIRCUIT: Record<string, Mood> = {
   monza: { ...PARK, land: { ...PARK.land, lawn: "#5c6e36" }, trees: ["oak", "beech", "poplar", "oak"], wooded: 0.7, southern: true, built: 0.45, bare: 0.2, kerbs: ["#b3141b", "#e8e6df"] },
   silverstone: { ...PARK, wooded: 0.3, built: 0.08 },
   losail: { ...DESERT, paint: ["#1d6f86", "#2e93a5"] },
-  yas_marina: { ...DESERT, land: { ...DESERT.land, lawn: "#5f7539" }, paint: ["#1d63a8", "#2a86bd"], built: 0.35, downtown: true },
-  vegas: { ...CITY, land: { ...DESERT.land, urban: 1, meadow: "#a08a68" }, trees: ["palm"], wooded: 0.02, bare: 0.9, built: 0.75 },
+  yas_marina: { ...DESERT, land: { ...DESERT.land, lawn: "#5f7539" }, paint: ["#1d63a8", "#2a86bd"], built: 0.35, downtown: true, neon: 0.6 },
+  vegas: { ...CITY, land: { ...DESERT.land, urban: 1, meadow: "#a08a68" }, trees: ["palm"], wooded: 0.02, bare: 0.9, built: 0.75, neon: 1 },
   americas: { ...DRY, southern: false, kerbs: ["#b3141b", "#24479c"], paint: ["#a81e26", "#24479c"], bare: 0, built: 0.12 },
   zandvoort: { ...DRY, land: { ...DRY.land, lawn: "#6f7644", meadow: "#958d60", gravel: "#c8b48b" }, southern: false, kerbs: ["#d0641a", "#e4e2dc"], wooded: 0.12, built: 0.3, bare: 0, water: "#1c2c30", trees: ["gum", "olive", "bush"] },
   madring: { ...DRY, land: { ...DRY.land, urban: 0.0 }, built: 0.6, kerbs: ["#b3141b", "#e9c23a"] },
@@ -81,7 +83,7 @@ const BY_CIRCUIT: Record<string, Mood> = {
   hungaroring: { ...PARK, land: { ...PARK.land, lawn: "#69733e", meadow: "#7b7848" }, wooded: 0.5, kerbs: ["#b3141b", "#e4e2dc"] },
   albert_park: { ...PARK, land: { ...PARK.land, lawn: "#6b783f" }, trees: ["gum", "gum", "oak", "palm"], wooded: 0.4, built: 0.85, downtown: true, water: "#1b2a28" },
   villeneuve: { ...PARK, trees: ["beech", "oak", "poplar", "gum"], built: 0.7, downtown: true, water: "#16262b" },
-  marina_bay: { ...CITY, land: { ...TROPIC.land, urban: 1 }, trees: ["palm", "gum", "beech"], water: "#0f2224" },
+  marina_bay: { ...CITY, land: { ...TROPIC.land, urban: 1 }, trees: ["palm", "gum", "beech"], water: "#0f2224", neon: 0.7 },
   sepang: { ...TROPIC, wooded: 0.8, built: 0.15 },
   miami: { ...TROPIC, trees: ["palm", "palm", "gum"], built: 0.7, wooded: 0.25, paint: ["#16a2a6", "#1fb4b0"], water: "#12353a" },
   monaco: { ...CITY, land: { ...DRY.land, urban: 1, trees: "#465430" }, trees: ["olive", "palm", "gum"], southern: true, downtown: false, built: 1, bare: 0.75, water: "#0a2a38" },

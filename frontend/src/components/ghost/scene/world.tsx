@@ -66,13 +66,16 @@ import {
   signMaterial,
   wallMaterial,
 } from "./materials";
+import { moorBoats, parkCars, placePanels, placeScreens, Scoreboard } from "./clutter";
 import { REFLECTED_MASK } from "./mirror";
 import { moodFor } from "./moods";
-import { buildBridges, buildRails, buildTunnels, buildWheels, tunnelsOf } from "./overhead";
+import { buildBridges, buildRails, buildTunnels, buildWheels, coverAt, tunnelsOf } from "./overhead";
 import { MAST_HEAD, mastGeometry, pitGeometry } from "./props";
 import { createSkins, sheetOf } from "./skins";
 import { buildStands, footprint, mappedStands, raiseStands } from "./stands";
-import { bitMaterial, roofMaterial, sphereMaterial, standMaterial, townMaterial } from "./structures";
+import {
+  bitMaterial, roofMaterial, screenMaterial, sphereMaterial, standMaterial, townMaterial, trimMaterial,
+} from "./structures";
 import { bankMaterial, countryMaterial, groundMaterial, landUniforms, vergeMaterial, waterMaterial } from "./surfaces";
 import { crowdTexture, distanceTexture, gantryTexture, gritTexture, hoardingTexture } from "./textures";
 import { buildTown } from "./town";
@@ -131,6 +134,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
     distance: distanceTexture(),
   };
   uniforms.uGrit.value = textures.grit;
+  tunnelsOf(map).slice(0, 2).forEach(({ from, to }, i) => uniforms.uTunnels.value[i].set(from, to));
   const pictures = {
     landA: around && sheetOf(gl, around.land[0], false),
     landB: around && sheetOf(gl, around.land[1], false),
@@ -153,7 +157,9 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const stands = known.length >= 3 && !street ? known
     : [...known, ...raiseStands(road, field, pole, pitSide(road), what, houses).filter(({ front: [, , p] }) =>
       !p || known.every(({ front }) => front.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 45)))];
-  const prints = stands.map(footprint);
+  const prints = stands.map((stand) => footprint(stand));
+  // Nobody plants a tree in front of a grandstand.
+  const inView = outlines(stands.map((stand) => footprint(stand, 45)));
   const seated = outlines(prints);
   const taken = (x: number, z: number) => houses(x, z) || seated(x, z);
   const hasPits = town?.blocks.some(({ style, ring }) => style === "pit" && field.near(ring[0], ring[1]).beyond < 60);
@@ -169,7 +175,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const fences = buildFences(road, field, fenced);
   const masts = floodlit ? placeLights(road, field, ground) : [];
 
-  const planted = plantTrees(road, field, ground, what, map?.trees_dm ?? [], taken, {
+  const planted = plantTrees(road, field, ground, what, map?.trees_dm ?? [], (x, z) => taken(x, z) || inView(x, z), {
     limit: Math.round((high ? 7000 : 1600) * Math.max(0.6, mood.wooded)),
     density: street ? Math.min(0.3, mood.wooded) : mood.wooded,
     seed,
@@ -195,6 +201,11 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const rails = map && high && buildRails(map, ground);
   const wheels = map && buildWheels(map, ground);
   const covered = buildTunnels(tunnels, road);
+  const panels = placePanels(road, field);
+  const screens = placeScreens(road, field, ground, stands, taken);
+  const board = new Scoreboard(runtime);
+  const parked = map && parkCars(map, ground, high ? 1500 : 250);
+  const boats = map && moorBoats(map);
 
   const wood = pictures.trees && pictures.leaves ? treeMaterials(uniforms, pictures.trees, pictures.leaves) : null;
   const seats = SEATS[seed % SEATS.length];
@@ -216,10 +227,13 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
     lamp: lampMaterial(uniforms, 95, "uLampsOn"),
     standLight: lampMaterial(uniforms, 16, "uLit"),
     crowd: crowdMaterial(uniforms, textures.people),
-    town: townMaterial(uniforms, sky.backdrop.texture, mood.southern),
+    town: townMaterial(uniforms, sky.backdrop.texture, mood.southern, mood.neon),
     roof: roofMaterial(uniforms),
     bit: bitMaterial(uniforms, textures.boards, false),
     tunnel: bitMaterial(uniforms, textures.boards, true),
+    parked: trimMaterial(uniforms, false),
+    boats: trimMaterial(uniforms, true),
+    screen: screenMaterial(uniforms, board.texture),
     water: waterMaterial(uniforms, mood.water),
     bank: bankMaterial(uniforms, !street, land),
     country: countryMaterial(uniforms, land, mood),
@@ -261,6 +275,11 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
     add(covered.shell.build(), materials.tunnel, { cast: true, catch: true, mirror: true });
     add(covered.lamps.build(), materials.tunnel, { mirror: true });
   }
+  add(panels.build(), materials.bit, { catch: true, mirror: true });
+  if (!screens.faces.empty) {
+    add(screens.frames.build(), materials.bit, { cast: true, catch: true, mirror: true });
+    add(screens.faces.build(), materials.screen, { mirror: true });
+  }
   if (sphere && materials.sphere) {
     const x = sphere.p[0] / 10, z = -sphere.p[1] / 10, radius = Math.max(40, sphere.size / 2);
     add(new SphereGeometry(radius, 72, 48).translate(x, ground.heightAt(x, z) + sphere.h - radius, z), materials.sphere, { mirror: true });
@@ -285,6 +304,9 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
       placed(instanced(pit.lights, materials.standLight, garages), { mirror: true }),
     );
   }
+
+  if (parked) meshes.push(placed(instanced(parked.geometry, materials.parked, parked.at), { catch: true }));
+  if (boats) meshes.push(placed(instanced(boats.geometry, materials.boats, boats.at), { catch: true }));
 
   // Boards share one texture, so each distance is its own small mesh.
   [150, 100, 50].forEach((metres, i) => {
@@ -325,7 +347,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
 
   return {
     air, uniforms, sky, ground, shots, surface, kerbs, verges, walls, tops, cushions, fences, slab, materials, meshes, still, textures,
-    heads, floodlit, high, tunnels, haze: 0,
+    heads, floodlit, high, tunnels, board, haze: 0,
     dispose() {
       [surface, ...kerbs, ...verges, ...walls, ...tops, ...cushions, ...fences, ...slab, ground.geometry].forEach((geometry) => geometry.dispose());
       still.forEach((mesh) => mesh.geometry.dispose());
@@ -335,6 +357,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
       });
       Object.values(textures).forEach((texture) => texture.dispose());
       Object.values(pictures).forEach((texture) => texture?.dispose());
+      board.texture.dispose();
       disposeAll(Object.values(materials));
       skins.dispose();
       sky.dispose();
@@ -353,6 +376,8 @@ function setWeather(gl: WebGLRenderer, scene: Scene, world: WorldData, runtime: 
   world.haze = look.haze;
   const { uniforms } = world;
   uniforms.uLit.value = lit;
+  // Floodlit rubber shines like a street after dark; low sun finds it too.
+  uniforms.uSheen.value = look.wet ? 0 : world.floodlit ? 0.42 : 0;
   scene.environment = world.sky.paint();
   gl.toneMappingExposure = look.exposure;
   // A camera set for the sunlight lets the shadows go.
@@ -413,13 +438,16 @@ export default function World({
   useFrame(() => {
     const { uniforms } = live.current;
     const hero = runtime.hero;
+    const at = ((hero.sample.s % runtime.road.length) + runtime.road.length) % runtime.road.length;
+    runtime.cover = runtime.mapView > 0 ? 0 : coverAt(live.current.tunnels, at);
     uniforms.uTime.value = runtime.clock + 100;
-    uniforms.uHero.value = ((hero.sample.s % runtime.road.length) + runtime.road.length) % runtime.road.length;
+    uniforms.uHero.value = at;
     uniforms.uSpeed.value = hero.sample.speed / 3.6;
     accent.current.set(hero.color);
     uniforms.uAccent.value.lerp(accent.current, 0.08);
     setPaint(uniforms, runtime.state.camera === "cinema" ? "none" : runtime.state.paint);
     uniforms.uMap.value += (runtime.mapView - uniforms.uMap.value) * 0.12;
+    live.current.board.update();
     // From the height the map is seen from there would be nothing but air.
     live.current.air.uHaze.value = live.current.haze * (1 - uniforms.uMap.value) ** 2;
   }, -1);
