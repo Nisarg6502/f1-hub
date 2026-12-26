@@ -74,6 +74,9 @@ export function coverAt(tunnels: readonly Tunnel[], s: number): number {
   return cover;
 }
 
+/** Behind the fence, and in front of the nearest building: they stand 0.3 m past the barrier. */
+const LINING_M = 0.25;
+
 /** Walls, a ceiling and a line of lamps down each side of it. */
 export function buildTunnels(tunnels: readonly Tunnel[], road: Road): { shell: Solid; lamps: Solid } {
   const shell = new Solid();
@@ -82,7 +85,7 @@ export function buildTunnels(tunnels: readonly Tunnel[], road: Road): { shell: S
     const steps = Math.max(2, Math.round((to - from) / 3.2));
     const at = (k: number, side: -1 | 0 | 1, up: number, inset = 0): Point => {
       const i = road.indexAt(from + ((to - from) * k) / steps);
-      const lat = side === 0 ? 0 : side * ((side === 1 ? road.halfRight[i] + road.wallRight[i] : road.halfLeft[i] + road.wallLeft[i]) + 0.45 - inset);
+      const lat = side === 0 ? 0 : side * ((side === 1 ? road.halfRight[i] + road.wallRight[i] : road.halfLeft[i] + road.wallLeft[i]) + LINING_M - inset);
       return [road.center[i * 3] + road.right[i * 3] * lat, road.center[i * 3 + 1] + up, road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat];
     };
     for (let k = 0; k < steps; k += 1) {

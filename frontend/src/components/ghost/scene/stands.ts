@@ -78,6 +78,46 @@ export function raiseStands(
 
 const ROW_DEEP = 0.84;
 
+/** Which way each point along the front faces: outward, towards the road. */
+function outward({ front }: Stand): { x: number; z: number }[] {
+  return front.map((_, i) => {
+    const a = front[Math.max(0, i - 1)], b = front[Math.min(front.length - 1, i + 1)];
+    const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    return { x: -(b.z - a.z) / l, z: (b.x - a.x) / l };
+  });
+}
+
+/** Built on the slope, level across: a straight line through the ground's ends. */
+function footing({ front }: Stand, out: readonly { x: number; z: number }[], long: readonly number[], ground: Ground): number[] {
+  const n = front.length;
+  const feet = front.map((p, i) => ground.heightAt(p.x - out[i].x * 3, p.z - out[i].z * 3));
+  const start = (feet[0] + feet[Math.min(1, n - 1)]) / 2, end = (feet[n - 1] + feet[Math.max(0, n - 2)]) / 2;
+  return long.map((l) => start + ((end - start) * l) / Math.max(1, long[n - 1]));
+}
+
+/** How far along the front each point is. */
+function lengths({ front }: Stand): number[] {
+  const long = [0];
+  for (let i = 1; i < front.length; i += 1) long.push(long[i - 1] + Math.hypot(front[i].x - front[i - 1].x, front[i].z - front[i - 1].z));
+  return long;
+}
+
+/** What a stand takes up, roof and all, a piece at a time because it follows the slope. */
+export function standBlocks(stand: Stand, ground: Ground): { ring: number[]; top: number }[] {
+  const { front, depth, height, roof } = stand;
+  const out = outward(stand), base = footing(stand, out, lengths(stand), ground);
+  const at = (i: number, deep: number) => [front[i].x - out[i].x * deep, front[i].z - out[i].z * deep];
+  const lip = roof ? ROOF_LIP_M : 0;
+  return front.slice(1).map((_, i) => ({
+    ring: [...at(i, -lip), ...at(i + 1, -lip), ...at(i + 1, depth[i + 1] + 0.8), ...at(i, depth[i] + 0.8)],
+    // Up to the front edge of the roof, or the heads of the back row.
+    top: Math.max(base[i], base[i + 1]) + height + 1.5,
+  }));
+}
+
+/** How far a roof reaches out past the front row. */
+const ROOF_LIP_M = 2;
+
 /** Every stand of a circuit: the structure, the people in it and its lights. */
 export function buildStands(stands: readonly Stand[], ground: Ground, seed: () => number) {
   const frame = new Solid();
@@ -86,19 +126,8 @@ export function buildStands(stands: readonly Stand[], ground: Ground, seed: () =
   stands.forEach((stand, id) => {
     const { front, height, roof, temporary } = stand;
     const n = front.length;
-    // Outward, towards the road, at each point along the front.
-    const out = front.map((_, i) => {
-      const a = front[Math.max(0, i - 1)], b = front[Math.min(n - 1, i + 1)];
-      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-      return { x: -(b.z - a.z) / l, z: (b.x - a.x) / l };
-    });
-    const long = [0];
-    for (let i = 1; i < n; i += 1) long.push(long[i - 1] + Math.hypot(front[i].x - front[i - 1].x, front[i].z - front[i - 1].z));
-    const total = long[n - 1];
-    // Built on the slope, level across: a straight line through the ground's ends.
-    const feet = front.map((p, i) => ground.heightAt(p.x - out[i].x * 3, p.z - out[i].z * 3));
-    const start = (feet[0] + feet[Math.min(1, n - 1)]) / 2, end = (feet[n - 1] + feet[Math.max(0, n - 2)]) / 2;
-    const base = long.map((l) => start + ((end - start) * l) / Math.max(1, total));
+    const out = outward(stand), long = lengths(stand), total = long[n - 1];
+    const base = footing(stand, out, long, ground);
     const tone = seed();
     const at = (i: number, deep: number, up: number): Point => [front[i].x - out[i].x * deep, base[i] + up, front[i].z - out[i].z * deep];
     /** A band from one height and depth to another, all the way along. */
@@ -184,9 +213,9 @@ export function buildStands(stands: readonly Stand[], ground: Ground, seed: () =
     }
     if (roof) {
       const lip = 1.1;
-      band(-2.0, height + lip, deep + 0.8, height + 0.05, PART.roof);
-      band(deep + 0.8, height - 0.2, -2.0, height + lip - 0.3, PART.roof, frame, 1 - tone);
-      band(-2.0, height + lip - 0.55, -2.0, height + lip + 0.25, PART.cladding, frame, tone);
+      band(-ROOF_LIP_M, height + lip, deep + 0.8, height + 0.05, PART.roof);
+      band(deep + 0.8, height - 0.2, -ROOF_LIP_M, height + lip - 0.3, PART.roof, frame, 1 - tone);
+      band(-ROOF_LIP_M, height + lip - 0.55, -ROOF_LIP_M, height + lip + 0.25, PART.cladding, frame, tone);
       band(-1.94, height + lip + 0.25, -1.94, height + lip - 0.55, PART.steel);
       for (let d = 1; d < deep; d += 3.1) {
         const y = height + lip - 0.32 - ((d + 2) / (deep + 2.8)) * lip;

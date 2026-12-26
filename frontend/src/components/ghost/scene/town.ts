@@ -139,19 +139,36 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
       const long = Math.hypot(b.x - a.x, b.z - a.z);
       if (long < 0.2) return;
       const n: Point = [(out * (b.z - a.z)) / long, 0, (-out * (b.x - a.x)) / long];
-      // Along the wall, and up from the street.
-      const uv = [run, low - foot, run + long, low - foot, run + long, top + parapet - foot, run, top + parapet - foot];
-      walls.quad([a.x, low, a.z], [b.x, low, b.z], [b.x, top + parapet, b.z], [a.x, top + parapet, a.z], face_, seed, uv, n);
+      // Along the wall from left to right as the street sees it, whichever way
+      // round the outline was drawn, or the signs read backwards. And up from the street.
+      const u0 = -out * run, u1 = -out * (run + long);
+      const uv = [u0, low - foot, u1, low - foot, u1, top + parapet - foot, u0, top + parapet - foot];
+      const inset = wall === WALL.decks ? 0 : roll > 0.55 ? 0.7 : 1.9, deep = wall === WALL.decks ? 1.7 : 1.25;
+      const ux = (b.x - a.x) / long, uz = (b.z - a.z) / long;
+      const at = (l: number, off: number, y: number): Point => [a.x + ux * l + n[0] * off, y, a.z + uz * l + n[2] * off];
+      const flats: [from: number, to: number][] = [];
+      let crowded = false;
       if (terraces && long > 7) {
-        const inset = wall === WALL.decks ? 0 : roll > 0.55 ? 0.7 : 1.9, deep = wall === WALL.decks ? 1.7 : 1.25;
-        const ux = (b.x - a.x) / long, uz = (b.z - a.z) / long;
         // Broken into flats along a long front.
         const parts = wall === WALL.decks ? 1 : Math.max(1, Math.round(long / (roll > 0.55 ? 15 : 8.5)));
-        const paint = walls.colour;
         for (let part = 0; part < parts; part += 1) {
           const from = (long * part) / parts + inset, to = (long * (part + 1)) / parts - inset;
           if (to - from < 2) continue;
-          const at = (l: number, off: number, y: number): Point => [a.x + ux * l + n[0] * off, y, a.z + uz * l + n[2] * off];
+          // Not out over the barrier: at Monaco they came through the side of the tunnel.
+          const over = away && near < 60 && [from, (from + to) / 2, to].some((l) => {
+            const [x, , z] = at(l, deep, 0);
+            return away(x, z) < 0.6;
+          });
+          if (over) crowded = true;
+          else flats.push([from, to]);
+        }
+      }
+      // With no room for real ones it keeps the ones that are painted on.
+      const front = crowded && !flats.length ? wall : face_;
+      walls.quad([a.x, low, a.z], [b.x, low, b.z], [b.x, top + parapet, b.z], [a.x, top + parapet, a.z], front, seed, uv, n);
+      if (flats.length) {
+        const paint = walls.colour;
+        for (const [from, to] of flats) {
           for (let y = foot + STOREY + 0.4; y < top - 1.2; y += STOREY) {
             if (y < low + 0.5) continue;
             walls.colour = [0.62, 0.59, 0.53];

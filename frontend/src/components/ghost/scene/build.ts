@@ -19,6 +19,7 @@ import type { IdealLap } from "@/lib/ghost/physics";
 import { KERB_M } from "@/lib/ghost/physics";
 import type { LapPlayer } from "@/lib/ghost/lap";
 import { CONCRETE, type Road } from "@/lib/ghost/road";
+import { clearFromAbove, type Flight } from "./flight";
 import type { Ground, LandMap } from "./ground";
 import type { Stand } from "./stands";
 
@@ -677,15 +678,31 @@ export function outlines(rings: readonly (readonly number[])[]): (x: number, z: 
 /* ------------------------------------------------------------------ */
 
 const SKY_CELL_M = 5;
+/** Buildings need a finer one: a street in Monaco is only two of the others wide. */
+const SOLID_CELL_M = 2;
+/** Nothing further from the road than this comes between two places on it, or a helicopter and it. */
+const SOLID_REACH_M = 130;
 const RAIL_CELL_M = 2;
 
 /** A coarse map of how tall things are, for asking whether A can see B. */
 export class Skyline {
   private readonly tops = new Map<number, number>();
+  /** The same for buildings and grandstands, row by row from the corner at `x0`, `z0`. */
+  private readonly solids: Float32Array;
+  private readonly across: number;
+  private readonly down: number;
+  private readonly x0: number;
+  private readonly z0: number;
   /** Barriers and fences: too thin for the coarse map, too solid to see through. */
   private readonly rails = new Map<number, number>();
 
-  constructor(private readonly ground: Ground) {}
+  constructor(private readonly ground: Ground, road: Road) {
+    this.x0 = road.min.x - SOLID_REACH_M;
+    this.z0 = road.min.z - SOLID_REACH_M;
+    this.across = Math.ceil((road.max.x + SOLID_REACH_M - this.x0) / SOLID_CELL_M);
+    this.down = Math.ceil((road.max.z + SOLID_REACH_M - this.z0) / SOLID_CELL_M);
+    this.solids = new Float32Array(this.across * this.down).fill(-Infinity);
+  }
 
   private key(x: number, z: number, cell = SKY_CELL_M): number {
     return (Math.floor(x / cell) + 8192) * 16384 + (Math.floor(z / cell) + 8192);
@@ -695,6 +712,13 @@ export class Skyline {
     const key = this.key(x, z);
     const now = this.tops.get(key);
     if (now === undefined || now < top) this.tops.set(key, top);
+  }
+
+  /** Part of one row of the fine map, from `a` to `b`. */
+  private raiseRow(row: number, a: number, b: number, top: number) {
+    if (row < 0 || row >= this.down) return;
+    const from = Math.max(0, Math.floor((a - this.x0) / SOLID_CELL_M)), to = Math.min(this.across - 1, Math.floor((b - this.x0) / SOLID_CELL_M));
+    for (let at = row * this.across + from; at <= row * this.across + to; at += 1) if (this.solids[at] < top) this.solids[at] = top;
   }
 
   addRail(x: number, z: number, top: number) {
@@ -708,32 +732,50 @@ export class Skyline {
     }
   }
 
-  addRing(ring: number[], top: number) {
-    let xMin = Infinity, xMax = -Infinity, zMin = Infinity, zMax = -Infinity;
+  addRing(ring: readonly number[], top: number) {
+    let first = Infinity, last = -Infinity;
     for (let i = 0; i < ring.length; i += 2) {
-      xMin = Math.min(xMin, ring[i]);
-      xMax = Math.max(xMax, ring[i]);
-      zMin = Math.min(zMin, ring[i + 1]);
-      zMax = Math.max(zMax, ring[i + 1]);
       const j = (i + 2) % ring.length;
-      const steps = Math.ceil(Math.hypot(ring[j] - ring[i], ring[j + 1] - ring[i + 1]) / 3) || 1;
+      first = Math.min(first, ring[i + 1]);
+      last = Math.max(last, ring[i + 1]);
+      // Every square its walls touch, then what is inside them.
+      const steps = Math.ceil(Math.hypot(ring[j] - ring[i], ring[j + 1] - ring[i + 1]) / (SOLID_CELL_M * 0.6)) || 1;
       for (let k = 0; k <= steps; k += 1) {
-        this.raise(
-          ring[i] + ((ring[j] - ring[i]) * k) / steps,
-          ring[i + 1] + ((ring[j + 1] - ring[i + 1]) * k) / steps,
-          top,
-        );
+        const x = ring[i] + ((ring[j] - ring[i]) * k) / steps, z = ring[i + 1] + ((ring[j + 1] - ring[i + 1]) * k) / steps;
+        this.raiseRow(Math.floor((z - this.z0) / SOLID_CELL_M), x, x, top);
       }
     }
-    for (let x = xMin; x <= xMax; x += SKY_CELL_M) {
-      for (let z = zMin; z <= zMax; z += SKY_CELL_M) {
-        if (insideRing(x, z, ring)) this.raise(x, z, top);
+    const crossings: number[] = [];
+    for (let row = Math.max(0, Math.floor((first - this.z0) / SOLID_CELL_M)); row <= Math.min(this.down - 1, Math.floor((last - this.z0) / SOLID_CELL_M)); row += 1) {
+      const z = this.z0 + (row + 0.5) * SOLID_CELL_M;
+      crossings.length = 0;
+      for (let i = 0; i < ring.length; i += 2) {
+        const j = (i + 2) % ring.length;
+        if (ring[i + 1] > z === ring[j + 1] > z) continue;
+        crossings.push(ring[i] + ((ring[j] - ring[i]) * (z - ring[i + 1])) / (ring[j + 1] - ring[i + 1]));
       }
+      crossings.sort((p, q) => p - q);
+      for (let k = 0; k + 1 < crossings.length; k += 2) this.raiseRow(row, crossings[k], crossings[k + 1], top);
     }
   }
 
   topAt(x: number, z: number): number {
-    return this.tops.get(this.key(x, z)) ?? -Infinity;
+    return Math.max(this.tops.get(this.key(x, z)) ?? -Infinity, this.solidAt(x, z));
+  }
+
+  private solidAt(x: number, z: number): number {
+    const col = Math.floor((x - this.x0) / SOLID_CELL_M), row = Math.floor((z - this.z0) / SOLID_CELL_M);
+    return col < 0 || row < 0 || col >= this.across || row >= this.down ? -Infinity : this.solids[row * this.across + col];
+  }
+
+  /** Does a building or a grandstand hide B from A, or stand where A is? */
+  hides(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / (SOLID_CELL_M * 0.8));
+    for (let k = 0; k < steps; k += 1) {
+      const u = k / steps;
+      if (ay + (by - ay) * u < this.solidAt(ax + (bx - ax) * u, az + (bz - az) * u)) return true;
+    }
+    return false;
   }
 
   sees(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
@@ -744,8 +786,9 @@ export class Skyline {
       const x = ax + (bx - ax) * u;
       const y = ay + (by - ay) * u;
       const z = az + (bz - az) * u;
-      if (y < this.ground.heightAt(x, z) + 0.45 || y < this.topAt(x, z)) return false;
+      if (y < this.ground.heightAt(x, z) + 0.45 || y < (this.tops.get(this.key(x, z)) ?? -Infinity)) return false;
     }
+    if (this.hides(ax, ay, az, bx, by, bz)) return false;
     // The barrier the camera itself stands at does not count.
     for (let far = 5; far < distance - 2; far += RAIL_CELL_M * 0.8) {
       const u = far / distance;
@@ -762,6 +805,8 @@ export interface TvShot {
   to: number;
   /** Null where nowhere beside the road has a clean view. */
   camera: { x: number; y: number; z: number } | null;
+  /** Whether the car can be seen from the air for all of it. */
+  fromAbove: boolean;
 }
 
 /** Leave out whatever stands close enough to a camera to fill its picture. */
@@ -792,6 +837,7 @@ export function clearTrees(trees: Float32Array, shots: readonly TvShot[]): Float
  */
 export function planShots(
   road: Road, field: RoadField, skyline: Skyline, pole: LapPlayer, masts: readonly Placement[], tunnels: readonly { from: number; to: number }[],
+  flight: Flight,
 ): TvShot[] {
   const bin = 12;
   const bins = Math.floor(road.length / bin);
@@ -842,7 +888,7 @@ export function planShots(
     for (const spot of spots) {
       // How far ahead of the car this camera is. It should be coming towards us.
       const lead = (spot.bin - k + bins) % bins;
-      if (lead < 3 || lead > 19) continue;
+      if (lead < 2 || lead > 19) continue;
       let run = 0;
       while (run < 42 && timeOf(k + run) - timeOf(k) < 6.2 && run - lead < 7 && visible(spot, k + run)) run += 1;
       if (run < 7) continue;
@@ -858,16 +904,16 @@ export function planShots(
       }
     }
     if (best) {
-      shots.push({ from: k * bin, to: (k + bestRun) * bin, camera: { x: best.x, y: best.y, z: best.z } });
+      shots.push({ from: k * bin, to: (k + bestRun) * bin, camera: { x: best.x, y: best.y, z: best.z }, fromAbove: true });
       previous = best;
       k += bestRun;
     } else {
       // Nothing works from here. Hand over for a moment and look again.
       const last = shots[shots.length - 1];
       if (last && !last.camera) last.to = (k + 6) * bin;
-      else shots.push({ from: k * bin, to: (k + 6) * bin, camera: null });
+      else shots.push({ from: k * bin, to: (k + 6) * bin, camera: null, fromAbove: true });
       k += 6;
     }
   }
-  return shots;
+  return shots.map((shot) => ({ ...shot, fromAbove: clearFromAbove(flight, road, shot.from, shot.to) }));
 }
