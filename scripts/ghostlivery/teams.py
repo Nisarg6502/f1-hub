@@ -26,7 +26,7 @@ def hoop_words(car: Livery, *words: tuple[str, str, str, float, float]) -> None:
         car.write(f"hoop-{i}", text, font, colour)
         car.hoop_logo(f"hoop-{i}", back, wide)
         if i == 0:
-            car.hoop_logo("hoop-0", 0, min(0.24, wide * 1.6), row="top", up=0.4)
+            car.hoop_logo("hoop-0", 0, min(0.24, wide * 1.6, 0.042 * car.decals["hoop-0"].wide / car.decals["hoop-0"].tall), row="top", up=0.44)
 
 
 def mclaren(car: Livery) -> None:
@@ -206,7 +206,7 @@ def red_bull(car: Livery) -> None:
 
     car.top_logo("oracle", 1.52, 0.2)
     car.top_logo("rokt", 1.4, 0.14)
-    car.wing_logo("red-bull", 2.3, 0.5, 0.4)
+    car.wing_logo("red-bull", 2.322, 0.5, 0.38)
     car.flap(navy, "oracle", 0.78)
     car.satin = 0.75
     for number, helmet in ((3, ("lion", "#f0efec", "#25357f", "#cf1a26")), (6, ("swirl", "#2f9fd6", "#f0f0f0", "#14204e")), (30, ("shards", "#f1f0ec", "#e2572a", "#1c2c6c"))):

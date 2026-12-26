@@ -7,7 +7,7 @@ import type { Ground } from "./ground";
 import { linear, Solid, type Point } from "./solids";
 
 /** What a wall is made of. The material reads these. */
-export const WALL = { plaster: 0, brick: 1, stone: 2, dark: 3, bands: 4, glass: 5, sheet: 6, pit: 7, canvas: 8, block: 9, belle: 10, decks: 11, plain: 12, rail: 13, slab: 14 } as const;
+export const WALL = { plaster: 0, brick: 1, stone: 2, dark: 3, bands: 4, glass: 5, sheet: 6, pit: 7, canvas: 8, block: 9, belle: 10, decks: 11, plain: 12, rail: 13, slab: 14, terraced: 15 } as const;
 export const TOP = { gravel: 0, tiles: 1, sheet: 2, slate: 3, plant: 4, canvas: 5, dome: 6 } as const;
 
 const STYLE_WALLS: Record<Style, readonly number[]> = {
@@ -114,7 +114,7 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
     else if (style === "plain" && size > 700 && height < 13) wall = WALL.sheet;
     else if (style === "plain" && southern && height > 9) wall = WALL.plaster;
     const near = away ? Math.min(...ring.map((p) => away(p.x, p.z))) : Infinity;
-    if (paints && ![WALL.belle, WALL.decks, WALL.pit, WALL.canvas].includes(wall as never) && style !== "shed") {
+    if (paints && ![WALL.belle, WALL.decks, WALL.pit, WALL.canvas].includes(wall as never) && style !== "shed" && !(downtown && height > 34)) {
       // Nothing here is brick, and hardly anything is glass.
       wall = style === "stone" ? WALL.block : height < 16 && (style === "office" || size > 700) ? WALL.belle : height > 40 && roll > 0.72 ? WALL.decks : WALL.plaster;
     }
@@ -132,6 +132,8 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
     // each floor, set in from the corners, on all but the odd wall.
     const terraces = near < 150 && height > 8 && (wall === WALL.plaster || wall === WALL.decks) && (wall === WALL.decks || roll > 0.16);
     let run = 0;
+    /** The same plaster, but its balconies are real, so close to it draws none. */
+    const face_ = terraces && wall === WALL.plaster ? WALL.terraced : wall;
     ring.forEach((a, k) => {
       const b = ring[(k + 1) % count];
       const long = Math.hypot(b.x - a.x, b.z - a.z);
@@ -139,7 +141,7 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
       const n: Point = [(out * (b.z - a.z)) / long, 0, (-out * (b.x - a.x)) / long];
       // Along the wall, and up from the street.
       const uv = [run, low - foot, run + long, low - foot, run + long, top + parapet - foot, run, top + parapet - foot];
-      walls.quad([a.x, low, a.z], [b.x, low, b.z], [b.x, top + parapet, b.z], [a.x, top + parapet, a.z], wall, seed, uv, n);
+      walls.quad([a.x, low, a.z], [b.x, low, b.z], [b.x, top + parapet, b.z], [a.x, top + parapet, a.z], face_, seed, uv, n);
       if (terraces && long > 7) {
         const inset = wall === WALL.decks ? 0 : roll > 0.55 ? 0.7 : 1.9, deep = wall === WALL.decks ? 1.7 : 1.25;
         const ux = (b.x - a.x) / long, uz = (b.z - a.z) / long;
@@ -151,6 +153,7 @@ export function buildTown(map: GhostSurroundings, ground: Ground, { southern, do
           if (to - from < 2) continue;
           const at = (l: number, off: number, y: number): Point => [a.x + ux * l + n[0] * off, y, a.z + uz * l + n[2] * off];
           for (let y = foot + STOREY + 0.4; y < top - 1.2; y += STOREY) {
+            if (y < low + 0.5) continue;
             walls.colour = [0.62, 0.59, 0.53];
             walls.quad(at(from, 0, y), at(to, 0, y), at(to, deep, y), at(from, deep, y), WALL.slab, seed, undefined, [0, -1, 0]);
             walls.quad(at(from, 0, y + 0.2), at(to, 0, y + 0.2), at(to, deep, y + 0.2), at(from, deep, y + 0.2), WALL.slab, seed, undefined, [0, 1, 0]);

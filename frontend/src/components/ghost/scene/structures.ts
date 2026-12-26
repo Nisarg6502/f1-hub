@@ -233,7 +233,7 @@ export function townMaterial(
           gPane = pane * (1.0 - 0.6 * shade); gRough = mix(gRough, 0.12, pane);
           if (balcony) {
             // Slab, rail, and the shadow they throw on the wall below.
-            ${riviera ? "float painted = 1.0 - detail;" : "const float painted = 1.0;"}
+            float painted = ${is(WALL.terraced)} ? 1.0 - detail : 1.0;
             float slab = painted * boxOf(f, vec2(size.x * 0.5 - 1.15, -0.05), vec2(size.x * 0.5 + 1.15, 0.14), px) * inside;
             float rail = painted * boxOf(f, vec2(size.x * 0.5 - 1.15, 0.14), vec2(size.x * 0.5 + 1.15, 1.10), px) * inside;
             float bars = mix(step(0.55, fract(f.x * 8.0)), 0.45, 1.0 - detail);

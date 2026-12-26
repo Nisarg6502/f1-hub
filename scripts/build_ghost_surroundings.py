@@ -227,7 +227,7 @@ def survey(circuit: str, payload: dict) -> dict:
     for stand in stands:
         canvas.fill(solid, sr.stand_ring(stand))
     if street:
-        trees = np.vstack([trees, sr.street_trees(osm, place, canvas, road, solid, ground["water"], trees)])
+        trees = np.vstack([trees, sr.street_trees(osm, place, canvas, road, solid, ground, trees)])
     cars = sr.parked_cars(areas, road, canvas, solid)
     if len(cars):
         # Car parks on a cliff are really inside it.

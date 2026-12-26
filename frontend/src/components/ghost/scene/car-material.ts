@@ -33,6 +33,8 @@ export interface CarUniforms {
   /** km/h. */
   /** How far the water on the paint has been blown back. */
   uRun: IUniform<number>;
+  /** 1 if what the watched car sees is what this one sees too. */
+  uSame: IUniform<number>;
   /** 1 in a tunnel, how far round the lap that is, and which way is sideways. */
   uUnder: IUniform<number>;
   uAlong: IUniform<number>;
@@ -61,6 +63,7 @@ export function carMaterial(
     uBeacon: { value: 0 },
     uSpin: { value: 0 },
     uRun: { value: 0 },
+    uSame: { value: 1 },
     uUnder: { value: 0 },
     uAlong: { value: 0 },
     uAcross: { value: new Vector3(1, 0, 0) },
@@ -101,6 +104,7 @@ export function carMaterial(
       uniform vec3 uAcross;
       uniform samplerCube uProbe;
       uniform float uProbeOn;
+      uniform float uSame;
       /** What the car sees that way. The blurrier the surface, the smaller the copy. */
       vec3 gSeen(vec3 way, float rough) { return min(textureLod(uProbe, way, rough * 6.0).rgb, vec3(7.0)); }
       ${LIVERY_LOOKUP}
@@ -316,7 +320,7 @@ export function carMaterial(
         totalEmissiveRadiance += vec3(0.10, 0.55, 0.75) * 0.35;
       }`,
     around: /* glsl */ `
-      if (uProbeOn > 0.5) {
+      if (uProbeOn * uSame > 0.5) {
         vec3 out_ = inverseTransformDirection(geometryNormal, viewMatrix);
         vec3 back = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
         iblIrradiance = PI * envMapIntensity * mix(gSeen(out_, 0.84), gSeen(out_, 1.0), 0.4);
@@ -338,7 +342,7 @@ export function carMaterial(
           clearcoatSpecularIndirect *= dull * smoothstep(0.02, 0.5, open);
         #endif
         reflectedLight.directDiffuse *= mix(open, 1.0, 0.55);
-        if (uUnder > 0.0 && uProbeOn > 0.5) {
+        if (uUnder > 0.0 && uProbeOn * uSame > 0.5) {
           // The lamps in a tunnel are in what the car sees. The sun is not.
           float dim = 1.0 - uUnder;
           reflectedLight.directDiffuse *= dim;

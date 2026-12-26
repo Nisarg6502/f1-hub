@@ -819,15 +819,19 @@ def in_parts(areas: list[Area]) -> list[Area]:
         return areas
     middles = np.array([a.outer.mean(axis=0) for a in pieces])
     sizes = np.array([abs(ring_area(a.outer[:, 0], a.outer[:, 1])) for a in pieces])
-    out: list[Area] = []
-    for area in areas:
-        if area.tags.get("building", "no") == "no":
-            if area.tags.get("building:part", "no") == "no":
-                out.append(area)
-            continue
+    used = np.zeros(len(pieces), bool)
+    out: list[Area] = [a for a in areas if a.tags.get("building", "no") == "no" and a.tags.get("building:part", "no") == "no"]
+    whole_ones = [a for a in areas if a.tags.get("building", "no") != "no"]
+    # The tightest outline first, so a piece inside two of them belongs to one.
+    for area in sorted(whole_ones, key=lambda a: abs(ring_area(a.outer[:, 0], a.outer[:, 1]))):
         ring = area.outer.astype(np.float32)
         near = np.flatnonzero(((middles >= ring.min(axis=0)) & (middles <= ring.max(axis=0))).all(axis=1))
-        mine = [i for i in near if cv2.pointPolygonTest(ring[:, None], (float(middles[i][0]), float(middles[i][1])), False) >= 0]
+        mine = [i for i in near if not used[i] and cv2.pointPolygonTest(ring[:, None], (float(middles[i][0]), float(middles[i][1])), False) >= 0]
+        used[mine] = True
+        if is_stand(area.tags) or area.tags.get("attraction") == "big_wheel" or area.tags.get("man_made"):
+            # These are built from their outline, by something that knows how.
+            out.append(area)
+            continue
         if sizes[mine].sum() < 0.6 * abs(ring_area(ring[:, 0], ring[:, 1])):
             out.append(area)
         # What the whole of it says goes for each piece that does not say otherwise.
@@ -1160,7 +1164,7 @@ PAINTED = 102
 AVENUES = {"primary", "secondary", "tertiary", "residential", "unclassified", "pedestrian", "living_street", "footway"}
 
 
-def street_trees(osm: Osm, place: Placer, canvas: Canvas, road: Road, solid: np.ndarray, water: np.ndarray, taken: np.ndarray, reach: float = 420.0, most: int = 700) -> np.ndarray:
+def street_trees(osm: Osm, place: Placer, canvas: Canvas, road: Road, solid: np.ndarray, ground: dict[str, np.ndarray], taken: np.ndarray, reach: float = 420.0, most: int = 700) -> np.ndarray:
     """Trees along the pavements of a town. Nobody has mapped each one, so which
     streets have them is made up; that they stand clear of the road is not."""
     rng = np.random.default_rng(len(osm.ways))
@@ -1185,7 +1189,7 @@ def street_trees(osm: Osm, place: Placer, canvas: Canvas, road: Road, solid: np.
     trees = trees[inside]
     # Not against a wall, not in a basin, and nowhere near the racing.
     walls = cv2.dilate(solid, np.ones((9, 9), np.uint8))
-    clear = (canvas.at(walls, trees) == 0) & (canvas.at(water, trees) == 0) & (road.tree.query(trees)[0] > 13)
+    clear = (canvas.at(walls, trees) == 0) & (canvas.at(ground["water"], trees) == 0) & (canvas.at(ground["tarmac"], trees) < 60) & (road.tree.query(trees)[0] > 13)
     trees = trees[clear]
     kept: list[np.ndarray] = []
     near = cKDTree(taken) if len(taken) else None

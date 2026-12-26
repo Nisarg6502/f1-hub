@@ -235,6 +235,34 @@ class Surroundings(unittest.TestCase):
         tower = next(b for b in blocks if b["h"] == 80)
         self.assertGreater(tower["wall"] & 255, 100)
 
+    def test_a_stand_is_one_stand_however_many_roofs_it_is_mapped_with(self) -> None:
+        self.map.box(330, -30, 20, 60, building="grandstand", height="14")
+        self.map.box(330, -30, 20, 30, **{"building:part": "roof", "height": "20", "min_height": "14"})
+        self.map.box(330, 0, 20, 30, **{"building:part": "roof", "height": "20", "min_height": "14"})
+        # A big wheel is built by something else, not from its slices.
+        self.map.box(-300, 200, 60, 40, building="yes", height="165", attraction="big_wheel")
+        self.map.box(-300, 200, 30, 40, **{"building:part": "yes", "height": "150"})
+        _, areas, ground = self.ready()
+        blocks, stands, _ = sr.build_blocks(self.map.osm, areas, self.road, self.canvas.blank(), ground["water"], self.canvas)
+        self.assertEqual(len(stands), 1)
+        self.assertEqual(len(blocks), 1)
+
+    def test_a_piece_inside_two_outlines_is_drawn_once(self) -> None:
+        self.map.box(-300, 200, 60, 40, building="yes", height="10")
+        self.map.box(-310, 190, 90, 70, building="yes", height="6")
+        self.map.box(-298, 202, 50, 36, **{"building:part": "yes", "height": "40"})
+        _, areas, ground = self.ready()
+        blocks, _, _ = sr.build_blocks(self.map.osm, areas, self.road, self.canvas.blank(), ground["water"], self.canvas)
+        self.assertEqual(sorted(b["h"] for b in blocks), [6, 40])
+
+    def test_street_trees_stand_on_the_pavement(self) -> None:
+        self.map.way([[-380, 330], [380, 330]], highway="residential")
+        self.map.way([[0, 310], [0, 410]], highway="secondary")
+        place, _, ground = self.ready()
+        trees = sr.street_trees(self.map.osm, place, self.canvas, self.road, self.canvas.blank(), ground, np.zeros((0, 2)))
+        self.assertGreater(len(trees), 10)
+        self.assertLess(self.canvas.at(ground["tarmac"], trees).max(), 60)
+
     def test_what_we_know_better_replaces_what_the_map_says(self) -> None:
         self.map.box(-300, 200, 60, 40, building="hotel", name="Grand", **{"building:levels": "2"})
         self.map.box(-200, 200, 60, 40, building="yes")
