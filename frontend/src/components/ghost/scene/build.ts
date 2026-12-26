@@ -377,17 +377,6 @@ export function buildCushions(road: Road, field: RoadField, pole: LapPlayer): Bu
 
 export const FENCE_HEIGHT = 3.1;
 
-/** Tell the skyline about the buildings, bar those too far from the road to be in anybody's way. */
-export function raiseBlocks(skyline: Skyline, field: RoadField, blocks: readonly { ring: number[]; top: number }[]) {
-  for (const { ring, top } of blocks) {
-    for (let i = 0; i < ring.length; i += 2) {
-      if (field.near(ring[i], ring[i + 1]).index < 0) continue;
-      skyline.addRing(ring, top);
-      break;
-    }
-  }
-}
-
 /** Tell the skyline about both barriers, and any fence on top. */
 export function raiseBarriers(skyline: Skyline, road: Road, field: RoadField, fenced: readonly Uint8Array[]) {
   ([-1, 1] as const).forEach((side, k) => {
@@ -691,27 +680,45 @@ export function outlines(rings: readonly (readonly number[])[]): (x: number, z: 
 const SKY_CELL_M = 5;
 /** Buildings need a finer one: a street in Monaco is only two of the others wide. */
 const SOLID_CELL_M = 2;
+/** Nothing further from the road than this comes between two places on it, or a helicopter and it. */
+const SOLID_REACH_M = 130;
 const RAIL_CELL_M = 2;
 
 /** A coarse map of how tall things are, for asking whether A can see B. */
 export class Skyline {
   private readonly tops = new Map<number, number>();
-  /** The same for buildings and grandstands. */
-  private readonly solids = new Map<number, number>();
+  /** The same for buildings and grandstands, row by row from the corner at `x0`, `z0`. */
+  private readonly solids: Float32Array;
+  private readonly across: number;
+  private readonly down: number;
+  private readonly x0: number;
+  private readonly z0: number;
   /** Barriers and fences: too thin for the coarse map, too solid to see through. */
   private readonly rails = new Map<number, number>();
 
-  constructor(private readonly ground: Ground) {}
+  constructor(private readonly ground: Ground, road: Road) {
+    this.x0 = road.min.x - SOLID_REACH_M;
+    this.z0 = road.min.z - SOLID_REACH_M;
+    this.across = Math.ceil((road.max.x + SOLID_REACH_M - this.x0) / SOLID_CELL_M);
+    this.down = Math.ceil((road.max.z + SOLID_REACH_M - this.z0) / SOLID_CELL_M);
+    this.solids = new Float32Array(this.across * this.down).fill(-Infinity);
+  }
 
   private key(x: number, z: number, cell = SKY_CELL_M): number {
     return (Math.floor(x / cell) + 8192) * 16384 + (Math.floor(z / cell) + 8192);
   }
 
-  private raise(x: number, z: number, top: number, cell = SKY_CELL_M) {
-    const tops = cell === SOLID_CELL_M ? this.solids : this.tops;
-    const key = this.key(x, z, cell);
-    const now = tops.get(key);
-    if (now === undefined || now < top) tops.set(key, top);
+  private raise(x: number, z: number, top: number) {
+    const key = this.key(x, z);
+    const now = this.tops.get(key);
+    if (now === undefined || now < top) this.tops.set(key, top);
+  }
+
+  /** Part of one row of the fine map, from `a` to `b`. */
+  private raiseRow(row: number, a: number, b: number, top: number) {
+    if (row < 0 || row >= this.down) return;
+    const from = Math.max(0, Math.floor((a - this.x0) / SOLID_CELL_M)), to = Math.min(this.across - 1, Math.floor((b - this.x0) / SOLID_CELL_M));
+    for (let at = row * this.across + from; at <= row * this.across + to; at += 1) if (this.solids[at] < top) this.solids[at] = top;
   }
 
   addRail(x: number, z: number, top: number) {
@@ -725,28 +732,30 @@ export class Skyline {
     }
   }
 
-  addRing(ring: number[], top: number) {
-    let xMin = Infinity, xMax = -Infinity, zMin = Infinity, zMax = -Infinity;
+  addRing(ring: readonly number[], top: number) {
+    let first = Infinity, last = -Infinity;
     for (let i = 0; i < ring.length; i += 2) {
-      xMin = Math.min(xMin, ring[i]);
-      xMax = Math.max(xMax, ring[i]);
-      zMin = Math.min(zMin, ring[i + 1]);
-      zMax = Math.max(zMax, ring[i + 1]);
       const j = (i + 2) % ring.length;
+      first = Math.min(first, ring[i + 1]);
+      last = Math.max(last, ring[i + 1]);
+      // Every square its walls touch, then what is inside them.
       const steps = Math.ceil(Math.hypot(ring[j] - ring[i], ring[j + 1] - ring[i + 1]) / (SOLID_CELL_M * 0.6)) || 1;
       for (let k = 0; k <= steps; k += 1) {
-        this.raise(
-          ring[i] + ((ring[j] - ring[i]) * k) / steps,
-          ring[i + 1] + ((ring[j + 1] - ring[i + 1]) * k) / steps,
-          top,
-          SOLID_CELL_M,
-        );
+        const x = ring[i] + ((ring[j] - ring[i]) * k) / steps, z = ring[i + 1] + ((ring[j + 1] - ring[i + 1]) * k) / steps;
+        this.raiseRow(Math.floor((z - this.z0) / SOLID_CELL_M), x, x, top);
       }
     }
-    for (let x = xMin; x <= xMax; x += SOLID_CELL_M) {
-      for (let z = zMin; z <= zMax; z += SOLID_CELL_M) {
-        if (insideRing(x, z, ring)) this.raise(x, z, top, SOLID_CELL_M);
+    const crossings: number[] = [];
+    for (let row = Math.max(0, Math.floor((first - this.z0) / SOLID_CELL_M)); row <= Math.min(this.down - 1, Math.floor((last - this.z0) / SOLID_CELL_M)); row += 1) {
+      const z = this.z0 + (row + 0.5) * SOLID_CELL_M;
+      crossings.length = 0;
+      for (let i = 0; i < ring.length; i += 2) {
+        const j = (i + 2) % ring.length;
+        if (ring[i + 1] > z === ring[j + 1] > z) continue;
+        crossings.push(ring[i] + ((ring[j] - ring[i]) * (z - ring[i + 1])) / (ring[j + 1] - ring[i + 1]));
       }
+      crossings.sort((p, q) => p - q);
+      for (let k = 0; k + 1 < crossings.length; k += 2) this.raiseRow(row, crossings[k], crossings[k + 1], top);
     }
   }
 
@@ -755,7 +764,8 @@ export class Skyline {
   }
 
   private solidAt(x: number, z: number): number {
-    return this.solids.get(this.key(x, z, SOLID_CELL_M)) ?? -Infinity;
+    const col = Math.floor((x - this.x0) / SOLID_CELL_M), row = Math.floor((z - this.z0) / SOLID_CELL_M);
+    return col < 0 || row < 0 || col >= this.across || row >= this.down ? -Infinity : this.solids[row * this.across + col];
   }
 
   /** Does a building or a grandstand hide B from A, or stand where A is? */

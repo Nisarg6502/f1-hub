@@ -268,7 +268,9 @@ export default function CameraRig({
       roll = frame.roll * 1.2;
     } else if (choice === "heli") {
       const { offset } = perch.current;
-      flightAt(flight, road, s, perch.current);
+      // Its route goes with the heading: held while winding, or a whole lap of
+      // working round buildings would go by in a second or two.
+      flightAt(flight, road, s, perch.current, ease);
       perchOffset(yaw + perch.current.turn + Math.sin(runtime.now * 0.13) * perch.current.sway, perch.current.tilt, offset);
       eye.set(frame.x + offset.x, frame.y + offset.y + drag.pitch * 40, frame.z + offset.z);
       target.set(frame.x + cx * 9, frame.y, frame.z + cz * 9);
