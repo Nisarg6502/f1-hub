@@ -214,10 +214,12 @@ class Surroundings(unittest.TestCase):
         self.map.box(-300, 240, 20, 20, building="yes")
         self.map.box(-260, 240, 20, 20, building="yes", height="5")
         self.map.box(-220, 240, 20, 20, building="shed")
+        self.map.box(-180, 240, 5, 5, building="yes")
         _, areas, ground = self.ready()
         blocks, _, tally = sr.build_blocks(self.map.osm, areas, self.road, self.canvas.blank(), ground["water"], self.canvas)
         tall = {(round(b["ring"][:, 0].min()), round(b["ring"][:, 1].min())): b["h"] for b in blocks}
         self.assertEqual(tally["like"], 1)
+        self.assertLess(tall.get((-180, 240), 0), 9)
         self.assertGreater(tall[-300, 240], 20)
         self.assertEqual(tall[-260, 240], 5)
         self.assertLess(tall[-220, 240], 10)

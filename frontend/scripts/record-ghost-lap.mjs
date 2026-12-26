@@ -27,7 +27,7 @@ const BASE = (args.url ?? "http://localhost:3000").replace(/\/$/, "");
 const PORT = Number(args.port ?? 9335);
 const FFMPEG = args.ffmpeg ?? "ffmpeg";
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "public", "showcase");
-const SHOTS = (args.shots ?? "20/cinema:32.3:4.2,17/cinema:20.8:4.2,13/cinema:47.9:3.6,6/cinema:47.2:4").split(",").map((shot) => {
+const SHOTS = (args.shots ?? "6/onboard:12.8:3.6,20/chase:8.6:3.2,21/chase:44:3.2,15/chase:12.6:2.8,10/onboard:33.4:3.2").split(",").map((shot) => {
   const [round, camera, at, seconds] = shot.split(/[/:]/);
   return { round, camera, at: Number(at), seconds: Number(seconds) };
 });
@@ -37,7 +37,9 @@ const SCENES = SHOTS.reduce((scenes, shot) => {
   else scenes.push([shot]);
   return scenes;
 }, []);
-const total = SHOTS.reduce((sum, shot) => sum + shot.seconds, 0);
+/** A shot this much shorter than it was asked to be is shot again. */
+const SHORT = 0.93;
+const FFPROBE = args.ffprobe ?? "ffprobe";
 
 const chromePath = [
   args.chrome,
@@ -48,6 +50,12 @@ const chromePath = [
   "/usr/bin/chromium",
 ].find((path) => path && existsSync(path));
 if (!chromePath) throw new Error("Chrome not found; pass --chrome <path>");
+
+/** Seconds of film there really are in a recording. */
+function lengthOf(file) {
+  const { stdout } = spawnSync(FFPROBE, ["-v", "error", "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], { encoding: "utf8" });
+  return Math.max(0, ...stdout.split(/\s+/).map((line) => Number.parseFloat(line)).filter(Number.isFinite));
+}
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const profile = mkdtempSync(join(tmpdir(), "apex-ghost-clip-"));
@@ -96,8 +104,10 @@ try {
   }
   await send("Page.enable");
   await send("Page.setBypassCSP", { enabled: true });
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1.5, mobile: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1.25, mobile: false });
   const reels = [];
+  /** Seconds of each that go in. */
+  const lengths = [];
   for (const shots of SCENES) {
     await send("Page.navigate", { url: `${BASE}/ghost/${args.season ?? 2026}/${shots[0].round}` });
     for (let waited = 0; !(await evaluate("Boolean(window.__ghost && [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Watch the lap')))")); waited += 1) {
@@ -108,40 +118,50 @@ try {
     await evaluate("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Watch the lap')).click()");
     await evaluate("__ghost.set({ visible: __ghost.actors.slice(0, 6).map((a) => a.id) })");
 
-    const encoded = await evaluate(`(async () => {
-      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-      const shots = ${JSON.stringify(shots)};
-      const cue = (shot) => { __ghost.set({ camera: shot.camera }); __ghost.seek(shot.at); };
-      cue(shots[0]);
-      await wait(700);
-      const recorder = new MediaRecorder(document.querySelector("canvas").captureStream(30), { mimeType: "video/webm;codecs=vp9", videoBitsPerSecond: 16_000_000 });
-      const chunks = [];
-      recorder.ondataavailable = (event) => event.data.size && chunks.push(event.data);
-      const stopped = new Promise((done) => { recorder.onstop = done; });
-      cue(shots[0]);
-      recorder.start(250);
-      for (const [i, shot] of shots.entries()) {
-        if (i) cue(shot);
-        await wait(shot.seconds * 1000);
-      }
-      recorder.stop();
-      await stopped;
-      return new Promise((done) => {
-        const reader = new FileReader();
-        reader.onload = () => done(String(reader.result).split(",")[1]);
-        reader.readAsDataURL(new Blob(chunks));
-      });
-    })()`);
-
+    const wanted = shots.reduce((sum, shot) => sum + shot.seconds, 0);
     const raw = join(profile, `capture-${reels.length}.webm`);
-    writeFileSync(raw, Buffer.from(encoded, "base64"));
+    // A browser that cannot encode as fast as it draws drops the end of the shot,
+    // and says nothing.
+    for (let take = 1; ; take += 1) {
+      const encoded = await evaluate(`(async () => {
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        const shots = ${JSON.stringify(shots)};
+        const cue = (shot) => { __ghost.set({ camera: shot.camera }); __ghost.seek(shot.at); };
+        // Each camera once first, so that nothing is being built while it is filmed.
+        for (const shot of shots) { cue(shot); await wait(1500); }
+        const recorder = new MediaRecorder(document.querySelector("canvas").captureStream(30), { mimeType: "video/webm;codecs=vp8", videoBitsPerSecond: 24_000_000 });
+        const chunks = [];
+        recorder.ondataavailable = (event) => event.data.size && chunks.push(event.data);
+        const stopped = new Promise((done) => { recorder.onstop = done; });
+        cue(shots[0]);
+        recorder.start(250);
+        for (const [i, shot] of shots.entries()) {
+          if (i) cue(shot);
+          await wait(shot.seconds * 1000);
+        }
+        recorder.stop();
+        await stopped;
+        return new Promise((done) => {
+          const reader = new FileReader();
+          reader.onload = () => done(String(reader.result).split(",")[1]);
+          reader.readAsDataURL(new Blob(chunks));
+        });
+      })()`);
+
+      writeFileSync(raw, Buffer.from(encoded, "base64"));
+      const seconds = lengthOf(raw);
+      console.log(`${shots.map((shot) => `${shot.round}/${shot.camera}`).join(" ")}: ${seconds.toFixed(1)} of ${wanted.toFixed(1)} s`);
+      if (seconds >= wanted * SHORT) break;
+      if (take === 4) throw new Error("this machine is too busy to film: four takes all came out short");
+    }
     reels.push(raw);
+    lengths.push(Math.min(wanted, lengthOf(raw)));
   }
   const ffmpeg = (...list) => {
     if (spawnSync(FFMPEG, ["-y", "-loglevel", "error", ...list], { stdio: "inherit" }).status !== 0) throw new Error("ffmpeg failed");
   };
-  const cut = SCENES.map((shots, i) => {
-    const seconds = shots.reduce((sum, shot) => sum + shot.seconds, 0);
+  const total = lengths.reduce((sum, seconds) => sum + seconds, 0);
+  const cut = lengths.map((seconds, i) => {
     return `[${i}:v]scale=1280:720:flags=lanczos,fps=30,setsar=1,trim=duration=${seconds},setpts=PTS-STARTPTS[s${i}]`;
   });
   const joined = `${cut.join(";")};${SCENES.map((_, i) => `[s${i}]`).join("")}concat=n=${SCENES.length}:v=1:a=0`;

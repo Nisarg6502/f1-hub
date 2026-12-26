@@ -529,6 +529,11 @@ which is what you hit when you drive.
 cd frontend && npx vitest run src/lib/ghost     # drives into those barriers
 ```
 
+Where the map is wrong about a place everybody knows, correct it in
+`ghostlap/places.py`: heights, colours and domes of single buildings, stands and
+pits put up for the weekend, and barriers that stand closer than the map can
+know. A building nobody has measured is as tall as its neighbours.
+
 It needs `pip install -r scripts/requirements-ghost.txt`, takes a minute or so a
 circuit and writes `frontend/public/ghost/world/`: a
 JSON of things, and two small pictures saying what the ground is made of. Look at

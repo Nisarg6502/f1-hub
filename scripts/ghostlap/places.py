@@ -96,7 +96,7 @@ BUILDINGS: dict[str, list[tuple[str | tuple[float, float], dict]]] = {
         ("Monte Carlo Star", {"h": 17.0, "style": "flats", "wall": "#eee3cf"}),
         ("Neuehouse", {"h": 9.0}),
         ((-170, -511), {"h": 7.5, "style": "flats", "wall": "#e6c7a0", "top": "#a9603c"}),
-        ("Salle d'Exposition", {"h": 8.0, "style": "shed", "wall": "#e8e2d4"}),
+        ("Salle d'Exposition", {"h": 9.0, "style": "belle", "wall": "#e8dcc2"}),
         ("Chapelle Sainte-Dévote", {"h": 11.0, "style": "stone", "wall": "#efe3c4", "top": "#a9603c"}),
         ("Palais princier de Monaco", {"h": 13.0, "style": "stone", "wall": "#e9cfa0", "top": "#a9603c", "crown": _palace()}),
         ("Cathédrale Notre-Dame-Immaculée", {"h": 21.0, "style": "stone", "wall": "#efeade", "top": "#b9b4a6", "crown": [

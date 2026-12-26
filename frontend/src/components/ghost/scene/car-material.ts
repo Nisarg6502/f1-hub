@@ -214,7 +214,9 @@ export function carMaterial(
           } else if (uPattern < 4.5) {
             // A cap over the top, a line round it, and the rest pale.
             float brim = lift - 0.36 - 0.10 * cos(on.x * 2.0);
-            col = mix(uHelmet2, uHelmet, above(brim));
+            vec3 crown = mix(uHelmet, uHelmet2, 1.0 - above(abs(abs(q.x) - 0.030) - 0.0055));
+            crown = mix(crown, uHelmet3, 1.0 - above(abs(q.x) - 0.007));
+            col = mix(uHelmet2, crown, above(brim));
             col = mix(col, uHelmet3, 1.0 - above(abs(brim + 0.13) - 0.035));
             col = mix(col, uHelmet3, 1.0 - above(lift + 0.66));
           } else if (uPattern < 5.5) {

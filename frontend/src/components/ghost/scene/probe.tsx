@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import {
   CubeCamera, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Vector3, WebGLCoordinateSystem, WebGLCubeRenderTarget,
-  type Group, type PerspectiveCamera,
+  type Group, type PerspectiveCamera, type Scene, type WebGLRenderer,
 } from "three";
 
 import type { GhostRuntime } from "../runtime";
@@ -17,6 +17,22 @@ const SIDE = 160;
 const TURNS = [[0, 1], [4, 5], [0, 1], [3, 2]] as const;
 /** Moved further than this since the last frame, and it is somewhere else. */
 const JUMP_M = 25;
+
+/** Draw some of the six, without the cars and with the shadows there already are. */
+function drawFaces(gl: WebGLRenderer, scene: Scene, target: WebGLCubeRenderTarget, faces: readonly PerspectiveCamera[], which: readonly number[], cars: Group | null) {
+  const before = gl.getRenderTarget(), shadows = gl.shadowMap.autoUpdate;
+  // Nobody sees themselves in their own door.
+  if (cars) cars.visible = false;
+  gl.shadowMap.autoUpdate = false;
+  for (const face of which) {
+    gl.setRenderTarget(target, face);
+    gl.clear();
+    gl.render(scene, faces[face]);
+  }
+  gl.setRenderTarget(before);
+  gl.shadowMap.autoUpdate = shadows;
+  if (cars) cars.visible = true;
+}
 
 /**
  * What is round the car, for its paint to reflect.
@@ -59,25 +75,14 @@ export function Probe({ runtime, uniforms, air, movers, on }: {
     k.cuts = runtime.view.cuts;
     camera.updateMatrixWorld(true);
 
-    const before = gl.getRenderTarget(), shadows = gl.shadowMap.autoUpdate;
     const mirror = world.uMirrorOn.value, picture = world.uMirrorMap.value;
-    const { current: cars } = movers;
-    // Nothing can be drawn from while it is being drawn, and nobody sees themselves in their own door.
+    // Nothing can be drawn from while it is being drawn.
     out.uProbe.value = null;
     out.uProbeOn.value = 0;
     world.uMirrorOn.value = 0;
     world.uMirrorMap.value = null;
-    if (cars) cars.visible = false;
-    gl.shadowMap.autoUpdate = false;
-    for (const face of lost ? [0, 1, 2, 3, 4, 5] : TURNS[k.turn]) {
-      gl.setRenderTarget(k.target, face);
-      gl.clear();
-      gl.render(scene, faces[face]);
-    }
+    drawFaces(gl, scene, k.target, faces, lost ? [0, 1, 2, 3, 4, 5] : TURNS[k.turn], movers.current);
     k.turn = (k.turn + 1) % TURNS.length;
-    gl.setRenderTarget(before);
-    gl.shadowMap.autoUpdate = shadows;
-    if (cars) cars.visible = true;
     world.uMirrorOn.value = mirror;
     world.uMirrorMap.value = picture;
     out.uProbe.value = k.target.texture;

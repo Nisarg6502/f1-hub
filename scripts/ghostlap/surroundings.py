@@ -867,8 +867,10 @@ class Heights:
         if len(near) < 5:
             return None
         usual = float(np.median(self.tall[near]))
-        # What covers a whole block is a market or a school, not a tower lying down.
-        return float(np.clip(usual, 4.0, 14.0 if size > 2200 else 34.0))
+        # What covers a whole block is a market or a school, not a tower lying down,
+        # and what covers a parking space is a kiosk, not one standing up.
+        most = 14.0 if size > 2200 else 5.0 if size < 90 else 9.5 if size < 170 else 34.0
+        return float(np.clip(usual, 4.0, most))
 
 
 def build_blocks(osm: Osm, areas: list[Area], road: Road, blocked: np.ndarray, water: np.ndarray, canvas: Canvas, known=()) -> tuple[list[dict], list[dict], dict]:
