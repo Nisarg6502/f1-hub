@@ -169,8 +169,9 @@ export class GhostRuntime {
 
   /** Lap clock, seconds. Negative before the line. */
   t = -RUN_IN;
-  /** How far into a tunnel the car being watched is, 0 to 1. */
+  /** How far into a tunnel the car being watched is, 0 to 1. The scene knows where they are. */
   cover = 0;
+  goUnder = (cover: number) => { this.cover = cover; };
   /** Bumped whenever time jumps, so cameras cut instead of swinging. */
   cut = 0;
   /** Wall-clock seconds since the page opened. Never pauses. */

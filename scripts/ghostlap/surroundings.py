@@ -307,7 +307,7 @@ def is_paving(tags: Tags) -> bool:
         tags.get("highway") in {"pedestrian", "footway", "platform"} or tags.get("place") == "square"
         or tags.get("man_made") in {"pier", "quay", "breakwater"}
         or tags.get("surface") in {"paving_stones", "concrete", "sett", "concrete:plates"} and not tags.get("highway")
-        or tags.get("landuse") in {"commercial", "retail", "industrial", "construction", "harbour"}
+        or tags.get("landuse") in {"commercial", "retail", "industrial", "harbour"}
     )
 
 

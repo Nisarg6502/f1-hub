@@ -439,7 +439,7 @@ export default function World({
     const { uniforms } = live.current;
     const hero = runtime.hero;
     const at = ((hero.sample.s % runtime.road.length) + runtime.road.length) % runtime.road.length;
-    runtime.cover = runtime.mapView > 0 ? 0 : coverAt(live.current.tunnels, at);
+    runtime.goUnder(runtime.mapView > 0 ? 0 : coverAt(live.current.tunnels, at));
     uniforms.uTime.value = runtime.clock + 100;
     uniforms.uHero.value = at;
     uniforms.uSpeed.value = hero.sample.speed / 3.6;

@@ -56,7 +56,8 @@ const SOIL = /* glsl */ `
     s.hard = mix(s.hard, hard, share);
   }
   /** \`wild\` is 0 beside the road and 1 in open country; \`mown\` a stripe, -1 to 1. */
-  Soil soilAt(vec2 p, float wild, float mown, float steep) {
+  /** "kept" is 1 between the barriers, where whatever the map says, somebody mows. */
+  Soil soilAt(vec2 p, float wild, float mown, float steep, float kept) {
     vec2 dx = dFdx(p), dy = dFdy(p);
     vec4 fine = textureGrad(uGrit, p / 5.3, dx / 5.3, dy / 5.3);
     float slow = textureGrad(uGrit, p / 61.0, dx / 61.0, dy / 61.0).g;
@@ -70,7 +71,7 @@ const SOIL = /* glsl */ `
     float ragged = (fine.r - 0.5) * 0.55 + (fine.g - 0.5) * 0.35;
     float gravel = edgeOf(a.r + ragged * 0.30, 0.10);
     float tarmac = edgeOf(a.g, 0.12);
-    float wood = edgeOf(b.g + ragged * 0.5, 0.25);
+    float wood = edgeOf(b.g + ragged * 0.5, 0.25) * (1.0 - kept);
     float grass = max(edgeOf(b.r + ragged * 0.3, 0.15), 1.0 - uUrban);
     float paving = edgeOf(b.b, 0.15);
     float covered = max(max(gravel, tarmac), 0.0);
@@ -98,7 +99,7 @@ const SOIL = /* glsl */ `
         if (cliff > 0.01) {
           float bush = smoothstep(0.40, 0.58, slow * 0.55 + fine.g * 0.45);
           vec4 leaves = textureGrad(uGrit, p / 9.0, dx / 9.0, dy / 9.0);
-          lay(s, ${skin("litter", "p", "dx", "dy")}, mix(uSoil * 2.6, uTrees * (0.5 + 1.5 * leaves.r), bush), 1.6, 0.0, cliff);
+          lay(s, ${skin("litter", "p", "dx", "dy")}, mix(vec3(0.235, 0.205, 0.165), uTrees * (0.5 + 1.5 * leaves.r), bush), 1.6, 0.0, cliff);
           s.slope = mix(s.slope, (leaves.ba - 0.502) * 4.0, cliff * bush);
         }
       }
@@ -107,6 +108,9 @@ const SOIL = /* glsl */ `
         // Woods too far off to plant, as the tops of their trees.
         float tops = smoothstep(0.75, 1.0, wild);
         if (tops < 0.99) lay(s, ${skin("litter", "p", "dx", "dy")}, uSoil * mix(0.7, 1.2, slow), 1.4, 0.0, wood);
+        // Ferns and brambles come through the leaves.
+        float ferns = smoothstep(0.40, 0.62, fine.g * 0.6 + slow * 0.45) * 0.75;
+        s.col = mix(s.col, uMeadow * (0.35 + 0.75 * fine.r), wood * ferns);
         vec4 crowns = textureGrad(uGrit, p / 88.0, dx / 88.0, dy / 88.0);
         vec3 canopy = uTrees * (0.22 + 1.35 * crowns.r * crowns.r) * mix(0.8, 1.25, slow);
         s.col = mix(s.col, canopy, wood * tops);
@@ -142,7 +146,7 @@ export function groundMaterial(uniforms: WorldUniforms, land: LandUniforms, reli
     head: `${GRIT}\n${SKIN}\n${SOIL}\nuniform float uInterval; varying float vWild; varying vec3 vUpward; Soil gSoil;`,
     colour: /* glsl */ `
       {
-        gSoil = soilAt(vWorld.xz, vWild, sin(vWorld.x * 0.55 + vWorld.z * 0.32), 1.0 - normalize(vUpward).y);
+        gSoil = soilAt(vWorld.xz, vWild, sin(vWorld.x * 0.55 + vWorld.z * 0.32), 1.0 - normalize(vUpward).y, 0.0);
         // The lake is drawn lower down, with a bank to it.
         if (gSoil.water > 0.5) discard;
         ${WET_SOIL}
@@ -186,7 +190,7 @@ export function vergeMaterial(uniforms: WorldUniforms, land: LandUniforms, look:
     colour: /* glsl */ `
       {
         vec2 p = vWorld.xz;
-        gSoil = soilAt(p, 0.0, smoothstep(-0.25, 0.25, sin(vDist * 0.42)) * 2.0 - 1.0, 0.0);
+        gSoil = soilAt(p, 0.0, smoothstep(-0.25, 0.25, sin(vDist * 0.42)) * 2.0 - 1.0, 0.0, 1.0);
         vec2 dx = dFdx(p), dy = dFdy(p);
         vec4 fine = textureGrad(uGrit, p / 5.3, dx / 5.3, dy / 5.3);
         float slow = textureGrad(uGrit, p / 61.0, dx / 61.0, dy / 61.0).g;
