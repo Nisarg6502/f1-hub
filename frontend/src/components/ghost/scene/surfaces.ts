@@ -154,7 +154,9 @@ export function groundMaterial(uniforms: WorldUniforms, land: LandUniforms, reli
       }`,
     rough: "roughnessFactor = clamp(gSoil.rough, 0.2, 1.0); metalnessFactor = 0.0;",
     normal: "normal = tilt(normal, gSoil.slope);",
-    emissive: /* glsl */ `
+    shade: "reflectedLight.indirectDiffuse += diffuseColor.rgb * distantLamps(vWorld, 0.0) * 0.5 * (1.0 - vWild) * RECIPROCAL_PI;",
+    out: /* glsl */ `
+      ${DIM}
       if (uMap > 0.0) {
         // Contours, the same visual language as the circuit pages' 3D view.
         float bands = vWorld.y / uInterval;
@@ -162,10 +164,8 @@ export function groundMaterial(uniforms: WorldUniforms, land: LandUniforms, reli
         float f = fract(bands);
         float line = 1.0 - smoothstep(0.0, d * 1.3, min(f, 1.0 - f));
         line *= (1.0 - smoothstep(0.22, 0.7, d)) * smoothstep(0.5, 1.0, vWild);
-        totalEmissiveRadiance += vec3(1.0, 0.42, 0.16) * line * 0.9 * uMap;
+        gl_FragColor.rgb += vec3(1.0, 0.42, 0.16) * line * 0.10 * uMap;
       }`,
-    shade: "reflectedLight.indirectDiffuse += diffuseColor.rgb * distantLamps(vWorld, 0.0) * 0.5 * (1.0 - vWild) * RECIPROCAL_PI;",
-    out: DIM,
   });
 }
 

@@ -122,8 +122,12 @@ export const GRIT = /* glsl */ `
     return LAMP_TINT * uLampsOn * (1.0 - near) * (0.5 + 1.5 * pool);
   }
 `;
-/** On the map the country is only there to set off the road. */
-export const DIM = "gl_FragColor.rgb *= 1.0 - 0.72 * uMap;";
+/** On the map the country is only there to set off the road: grey, and all much the same. */
+export const DIM = /* glsl */ `
+  if (uMap > 0.0) {
+    float even = dot(gl_FragColor.rgb, vec3(0.3, 0.6, 0.1));
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.030, 0.028, 0.025) + vec3(1.0, 0.96, 0.88) * min(even, 0.6) * 0.10, uMap);
+  }`;
 
 /* ------------------------------------------------------------------ */
 

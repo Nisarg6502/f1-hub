@@ -294,10 +294,13 @@ export const Film = forwardRef<FilmEffect, { runtime: GhostRuntime; air: AirUnif
       const { uniforms } = live.current.effect;
       const weather = live.current.air;
       const { grade } = lookFor(runtime.conditions, runtime.state.weather);
-      uniforms.get("uGain")!.value.set(...grade.gain);
-      uniforms.get("uLift")!.value.set(...grade.lift);
-      uniforms.get("uGamma")!.value.set(...grade.gamma);
-      uniforms.get("uColour")!.value.set(grade.saturation, grade.green);
+      // A map is a drawing. Nobody grades a drawing.
+      const how = 1 - runtime.mapView;
+      const towards = (values: readonly number[], rest: number) => values.map((value) => rest + (value - rest) * how) as [number, number, number];
+      uniforms.get("uGain")!.value.set(...towards(grade.gain, 1));
+      uniforms.get("uLift")!.value.set(...towards(grade.lift, 0));
+      uniforms.get("uGamma")!.value.set(...towards(grade.gamma, 1));
+      uniforms.get("uColour")!.value.set(...towards([grade.saturation, grade.green], 1).slice(0, 2));
       // It takes a moment to see in the dark, and a shorter one to come back out.
       const wanted = 1 + 1.1 * runtime.cover * weather.uDay.value;
       iris.current += (wanted - iris.current) * (runtime.view.cut || still ? 1 : 1 - Math.exp(-Math.min(0.1, delta) * (wanted > iris.current ? 2.4 : 4.5)));

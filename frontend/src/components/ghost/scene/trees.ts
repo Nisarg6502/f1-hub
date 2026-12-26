@@ -76,6 +76,8 @@ export function treeMaterials(uniforms: WorldUniforms, colour: Texture, slope: T
       varying vec2 vCard; varying float vTone; varying vec3 vSide; varying vec3 vTo; varying float vMirror; varying float vUpTree;`,
     colour: /* glsl */ `
       {
+        // From straight above, a card leaning back would lie across the road.
+        if (uMap > 0.6) discard;
         vec4 leaf = texture2D(uTreeC, vCard);
         // Held at the same cover however small it gets, or woods thin out with distance.
         float px = max(length(fwidth(vCard)) * ${sheet}, 1.0);
