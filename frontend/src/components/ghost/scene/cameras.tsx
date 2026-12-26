@@ -8,6 +8,7 @@ import { cutAt, editLap, keyAt, passing, RECIPES, type Cut } from "@/lib/ghost/c
 import { emptyPose } from "@/lib/ghost/road";
 import { RUN_IN, type CameraId, type GhostRuntime } from "../runtime";
 import type { TvShot } from "./build";
+import { flightAt, isUnder, perchOffset, type Flight } from "./flight";
 
 type Shot = "trackside" | "chase" | "onboard" | "heli" | "low";
 
@@ -54,10 +55,12 @@ function editFor(runtime: GhostRuntime, shots: readonly TvShot[]): Cut[] {
 export default function CameraRig({
   runtime,
   shots,
+  flight,
   reducedMotion,
 }: {
   runtime: GhostRuntime;
   shots: TvShot[];
+  flight: Flight;
   reducedMotion: boolean;
 }) {
   const { gl, size } = useThree();
@@ -108,6 +111,7 @@ export default function CameraRig({
     station: -1,
   });
   const film = useRef({ of: "", cuts: [] as Cut[], place: emptyPose() });
+  const perch = useRef({ turn: 0, tilt: 0, sway: 0, offset: { x: 0, y: 0, z: 0 } });
 
   useFrame(({ camera }, delta) => {
     const cam = camera as PerspectiveCamera;
@@ -150,8 +154,13 @@ export default function CameraRig({
     }
     const recipe = clip ? RECIPES[clip.shot] : null;
     if (clip?.shot === "long") choice = "trackside";
-    // Where no trackside position has a clean view, go up and look down instead.
+    // Where no trackside position has a clean view, go up and look down instead,
+    // and where there is no seeing it from up there either, go with it.
     if (choice === "trackside" && !tv) choice = "heli";
+    if (choice === "heli" && !rushing) {
+      const lost = runtime.state.camera === "director" ? !shots[station].fromAbove : isUnder(flight.under, road, s);
+      if (lost) choice = "chase";
+    }
     const onRails = choice === "trackside";
     const shot = clip ? `film${take}` : onRails ? `tv${station}` : choice;
     const cut = r.shot !== shot || r.cut !== runtime.cut;
@@ -258,10 +267,10 @@ export default function CameraRig({
       fov = 66 + rush * 12;
       roll = frame.roll * 1.2;
     } else if (choice === "heli") {
-      const swing = yaw + 0.7 + Math.sin(runtime.now * 0.13) * 0.5;
-      const reach = 34;
-      const height = 26 + drag.pitch * 40;
-      eye.set(frame.x - Math.cos(swing) * reach, frame.y + height, frame.z - Math.sin(swing) * reach);
+      const { offset } = perch.current;
+      flightAt(flight, road, s, perch.current);
+      perchOffset(yaw + perch.current.turn + Math.sin(runtime.now * 0.13) * perch.current.sway, perch.current.tilt, offset);
+      eye.set(frame.x + offset.x, frame.y + offset.y + drag.pitch * 40, frame.z + offset.z);
       target.set(frame.x + cx * 9, frame.y, frame.z + cz * 9);
       fov = 42;
     } else if (choice === "map") {

@@ -47,6 +47,7 @@ import {
   placePits,
   planShots,
   raiseBarriers,
+  raiseBlocks,
   plantTrees,
   RoadField,
   seedOf,
@@ -67,6 +68,7 @@ import {
   wallMaterial,
 } from "./materials";
 import { moorBoats, parkCars, placePanels, placeScreens, Scoreboard } from "./clutter";
+import { planFlight } from "./flight";
 import { REFLECTED_MASK } from "./mirror";
 import { moodFor } from "./moods";
 import { buildBridges, buildRails, buildTunnels, buildWheels, coverAt, tunnelsOf } from "./overhead";
@@ -187,14 +189,15 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
 
   // What a trackside camera could have in its way.
   const skyline = new Skyline(ground);
-  town?.blocks.forEach((block) => skyline.addRing(block.ring, block.top));
+  raiseBlocks(skyline, field, town?.blocks ?? []);
   stands.forEach((stand, i) => skyline.addRing(prints[i], ground.heightAt(stand.front[0].x, stand.front[0].z) + stand.height + 1.5));
   pits.forEach(({ matrix: { elements: at } }) => skyline.addDisc(at[12], at[14], 16, at[13] + 14));
+  const flight = planFlight(road, skyline, tunnels);
   for (let i = 0; i < planted.length; i += 5) {
     skyline.addDisc(planted[i], planted[i + 2], planted[i + 3] * 1.2, planted[i + 1] + planted[i + 4]);
   }
   raiseBarriers(skyline, road, field, fenced);
-  const shots = planShots(road, field, skyline, pole, masts, tunnels);
+  const shots = planShots(road, field, skyline, pole, masts, tunnels, flight);
   const trees = clearTrees(planted, shots);
   const boards = clearOf(placeBoards(road, field, pole), shots, 30);
 
@@ -353,7 +356,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const heads = masts.map((mast) => new Vector3(...MAST_HEAD).applyMatrix4(mast.matrix));
 
   return {
-    air, uniforms, sky, ground, shots, surface, kerbs, verges, skirts, walls, tops, cushions, fences, slab, materials, meshes, still, textures,
+    air, uniforms, sky, ground, shots, flight, surface, kerbs, verges, skirts, walls, tops, cushions, fences, slab, materials, meshes, still, textures,
     heads, floodlit, high, tunnels, board, haze: 0,
     dispose() {
       [surface, ...kerbs, ...verges, ...skirts, ...walls, ...tops, ...cushions, ...fences, ...slab, ground.geometry].forEach((geometry) => geometry.dispose());

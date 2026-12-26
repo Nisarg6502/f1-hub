@@ -226,7 +226,7 @@ export default function GhostCanvas({
             <Sparks runtime={runtime} air={world.air} />
           </group>
           <Probe runtime={runtime} uniforms={world.uniforms} air={world.air} movers={movers} on={warm && high && strain < 3} />
-          <CameraRig runtime={runtime} shots={world.shots} reducedMotion={reducedMotion} />
+          <CameraRig runtime={runtime} shots={world.shots} flight={world.flight} reducedMotion={reducedMotion} />
           <Wakes runtime={runtime} air={world.air} wakes={wakes} most={high ? (strain < 2 ? 4 : 3) : 2} />
           <Droplets air={world.air} wakes={wakes} each={high ? 1500 : 420} />
           <Mirror runtime={runtime} uniforms={world.uniforms} size={strain === 0 ? 0.5 : 0.36} on={warm && high && strain < 3} />
