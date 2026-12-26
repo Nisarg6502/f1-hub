@@ -22,6 +22,14 @@ export interface GhostTrack {
   half_width_dm_const: number;
   half_width_dm_l: number[] | null;
   half_width_dm_r: number[] | null;
+  /**
+   * From the edge of the road to the barrier, and what it is made of ("1" steel,
+   * "2" concrete, a digit a sample). By `scripts/build_ghost_surroundings.py`.
+   */
+  wall_dm_l?: number[] | null;
+  wall_dm_r?: number[] | null;
+  wall_kind_l?: string | null;
+  wall_kind_r?: string | null;
   bank_ddeg: number[] | null;
   terrain: TrackTerrain | null;
   origin: { lat: number; lon: number } | null;

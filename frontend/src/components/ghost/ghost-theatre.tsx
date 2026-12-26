@@ -11,7 +11,6 @@ import { fetchKit } from "@/lib/ghost/kits";
 import { LapPlayer } from "@/lib/ghost/lap";
 import { decodeGhost, DEFAULT_INITIALS, encodeGhost, type GhostContext } from "@/lib/ghost/share";
 import { ghostUrl, type GhostManifestEntry, type GhostPayload } from "@/lib/ghost/types";
-import type { TrackSceneryPayload } from "@/lib/track-scenery";
 import { GhostAudio } from "./audio";
 import { DriveControls } from "./controls";
 import { DriveBriefing, Loading, PauseCard, TitleCard, Unavailable } from "./hud/cards";
@@ -21,7 +20,7 @@ import { ResultCard } from "./hud/result-card";
 import { useEachFrame, useGhost } from "./hud/shared";
 import { changeWeather, nextCamera, WatchHud } from "./hud/watch-hud";
 import { GhostRuntime } from "./runtime";
-import { loadGhostScenery } from "./scenery";
+import { loadGhostArt, loadGhostWorld, type GhostArt, type GhostWorld } from "./scenery";
 
 // three.js is most of a megabyte. The title appears without waiting for it.
 const GhostCanvas = dynamic(() => import("./scene/ghost-canvas"), { ssr: false });
@@ -39,7 +38,8 @@ const useTouch = () => useSyncExternalStore(onPointerChange, () => window.matchM
 
 interface Loaded {
   runtime: GhostRuntime;
-  scenery: TrackSceneryPayload | null;
+  around: GhostWorld | null;
+  art: GhostArt | null;
 }
 
 function contextOf(runtime: GhostRuntime): GhostContext {
@@ -62,12 +62,15 @@ export default function GhostTheatre({ season, entry }: { season: number; entry:
     const stop = new AbortController();
     (async () => {
       try {
+        // Asked for before anything else: they are the same for every circuit.
+        const small = window.matchMedia(COARSE).matches;
+        const pictures = loadGhostArt(small ? 512 : 1024);
         const response = await fetch(ghostUrl(season, round), { signal: stop.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const payload = (await response.json()) as GhostPayload;
         // The cars should have their paint on by the time they are seen.
         for (const lap of payload.laps) void fetchKit(lap.team)?.catch(() => undefined);
-        const scenery = await loadGhostScenery(payload);
+        const [around, art] = await Promise.all([loadGhostWorld(payload, small), pictures]);
         if (stop.signal.aborted) return;
         const runtime = new GhostRuntime(payload);
         const context = contextOf(runtime);
@@ -78,7 +81,7 @@ export default function GhostTheatre({ season, entry }: { season: number; entry:
         const guest = sent ? decodeGhost(sent, context) : null;
         if (guest) runtime.setGuest(guest.lap, guest.tag.initials === DEFAULT_INITIALS ? "GST" : guest.tag.initials);
         if (process.env.NODE_ENV !== "production") (window as unknown as { __ghost: unknown }).__ghost = runtime;
-        setLoaded({ runtime, scenery });
+        setLoaded({ runtime, around, art });
       } catch {
         if (!stop.signal.aborted) setFailed(true);
       }
@@ -120,7 +123,7 @@ export default function GhostTheatre({ season, entry }: { season: number; entry:
   return <div className="fixed inset-0 overflow-hidden bg-background">{content}</div>;
 }
 
-function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry }) {
+function Stage({ entry, runtime, around, art }: Loaded & { entry: GhostManifestEntry }) {
   const state = useGhost(runtime);
   const reducedMotion = usePrefersReducedMotion();
   const touch = useTouch();
@@ -263,7 +266,8 @@ function Stage({ entry, runtime, scenery }: Loaded & { entry: GhostManifestEntry
         >
           <GhostCanvas
             runtime={runtime}
-            scenery={scenery}
+            around={around}
+            art={art}
             quality={touch ? "low" : "high"}
             reducedMotion={reducedMotion}
             onReady={onReady}

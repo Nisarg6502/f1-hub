@@ -10,7 +10,6 @@ import {
   settleGear,
   spawn,
   step,
-  wallGap,
   type DriveWorld,
 } from "./physics";
 import { LapRecorder, ordinal, slotOnGrid } from "./result";
@@ -182,7 +181,7 @@ describe.runIf(payloads.length > 0)("baked rounds", () => {
       }
 
       const world: DriveWorld = {
-        road, spec, ratios: payload.gearRatios, gap: wallGap(payload.circuitId),
+        road, spec, ratios: payload.gearRatios,
       };
       const car = spawn(road, 0, pole.lateralAt(0), pole.speedAt(0) / 3.6);
       settleGear(car, world.ratios);

@@ -14,6 +14,17 @@ import type { GhostTrack } from "./types";
 /** Target spacing. Under this, Monaco's 11 m-radius hairpin stops looking like a polygon. */
 const FINE_SPACING_M = 1.6;
 
+/** Circuits with a wall at the edge of the road rather than run-off. */
+export const STREET_CIRCUITS = new Set([
+  "monaco", "baku", "marina_bay", "vegas", "miami", "madring", "villeneuve", "albert_park",
+]);
+/** Metres from the road to the barrier, where the payload does not say. */
+const usualWall = (circuitId: string) => (STREET_CIRCUITS.has(circuitId) ? 2.6 : 9);
+
+/** What a barrier is made of. */
+export const STEEL = 1;
+export const CONCRETE = 2;
+
 export interface RoadPose {
   x: number;
   y: number;
@@ -74,6 +85,12 @@ export class Road {
   readonly curvature: Float32Array;
   readonly halfLeft: Float32Array;
   readonly halfRight: Float32Array;
+  /** Metres from the edge of the road out to the barrier. */
+  readonly wallLeft: Float32Array;
+  readonly wallRight: Float32Array;
+  /** `STEEL` or `CONCRETE`. */
+  readonly kindLeft: Uint8Array;
+  readonly kindRight: Uint8Array;
   readonly min = { x: Infinity, y: Infinity, z: Infinity };
   readonly max = { x: -Infinity, y: -Infinity, z: -Infinity };
   readonly diagonal: number;
@@ -92,6 +109,10 @@ export class Road {
     this.curvature = new Float32Array(count);
     this.halfLeft = new Float32Array(count);
     this.halfRight = new Float32Array(count);
+    this.wallLeft = new Float32Array(count);
+    this.wallRight = new Float32Array(count);
+    this.kindLeft = new Uint8Array(count);
+    this.kindRight = new Uint8Array(count);
 
     const wrap = (i: number) => ((i % n) + n) % n;
     const spline = (values: number[], i: number, u: number) =>
@@ -101,6 +122,8 @@ export class Road {
 
     const left = track.half_width_dm_l;
     const rightWidth = track.half_width_dm_r;
+    const usual = usualWall(track.id);
+    const usualKind = STREET_CIRCUITS.has(track.id) ? CONCRETE : STEEL;
     for (let k = 0; k < count; k += 1) {
       const i = Math.floor(k / factor);
       const u = (k % factor) / factor;
@@ -112,6 +135,10 @@ export class Road {
       this.center[k * 3 + 2] = z;
       this.halfLeft[k] = (left ? linear(left, i, u) : track.half_width_dm_const) / 10;
       this.halfRight[k] = (rightWidth ? linear(rightWidth, i, u) : track.half_width_dm_const) / 10;
+      this.wallLeft[k] = track.wall_dm_l ? linear(track.wall_dm_l, i, u) / 10 : usual;
+      this.wallRight[k] = track.wall_dm_r ? linear(track.wall_dm_r, i, u) / 10 : usual;
+      this.kindLeft[k] = Number(track.wall_kind_l?.[wrap(i)] ?? usualKind);
+      this.kindRight[k] = Number(track.wall_kind_r?.[wrap(i)] ?? usualKind);
     }
     // The payload is stored in decimetres. A ten-centimetre step is nothing from
     // above, but down a long lens it is a visibly crooked white line, and a
@@ -121,8 +148,10 @@ export class Road {
     soften(this.center, 3, 0, metres(4));
     soften(this.center, 3, 2, metres(4));
     soften(this.center, 3, 1, metres(16));
-    soften(this.halfLeft, 1, 0, metres(14));
-    soften(this.halfRight, 1, 0, metres(14));
+    soften(this.halfLeft, 1, 0, metres(26));
+    soften(this.halfRight, 1, 0, metres(26));
+    soften(this.wallLeft, 1, 0, metres(5));
+    soften(this.wallRight, 1, 0, metres(5));
     for (let k = 0; k < count; k += 1) {
       const [x, y, z] = this.center.subarray(k * 3, k * 3 + 3);
       this.min.x = Math.min(this.min.x, x);
@@ -213,6 +242,24 @@ export class Road {
     return this.mix(side === -1 ? this.halfLeft : this.halfRight, s);
   }
 
+  /** The barrier on one side, metres beyond the edge of the road. */
+  wallAt(s: number, side: -1 | 1): number {
+    return this.mix(side === -1 ? this.wallLeft : this.wallRight, s);
+  }
+
+  /**
+   * How far the ground `lat` metres across from sample `i` is above its centre.
+   *
+   * The banking carries on a little way past the white line and then lies down:
+   * twenty metres of gravel at Zandvoort's angle would be a cliff.
+   */
+  rise(i: number, lat: number): number {
+    const half = lat > 0 ? this.halfRight[i] : this.halfLeft[i];
+    const beyond = Math.abs(lat) - half;
+    const reach = beyond <= 1 ? Math.abs(lat) : half + 1 + 5 * (1 - Math.exp((1 - beyond) / 5));
+    return this.right[i * 3 + 1] * (lat > 0 ? reach : -reach);
+  }
+
   /** Position and orientation at a place on (or beside) the road. */
   pose(s: number, lat: number, out: RoadPose): RoadPose {
     const wrapped = (((s % this.length) + this.length) % this.length) / this.spacing;
@@ -234,8 +281,19 @@ export class Road {
     out.ny = rz * tx - rx * tz;
     out.nz = rx * ty - ry * tx;
     out.x = at(this.center, 0) + rx * lat;
-    out.y = at(this.center, 1) + ry * lat;
+    out.y = at(this.center, 1) + this.rise(i, lat) * (1 - u) + this.rise(j, lat) * u;
     out.z = at(this.center, 2) + rz * lat;
+    // Out where the banking has laid itself down, so does whatever is standing there.
+    const beyond = Math.abs(lat) - (lat > 0 ? this.halfRight[i] : this.halfLeft[i]);
+    if (beyond > 1 && ry !== 0) {
+      const level = Math.hypot(rx, rz), left = ry * Math.exp((1 - beyond) / 5);
+      const flat = Math.sqrt(Math.max(0, 1 - left * left)) / (level || 1);
+      rx *= flat; rz *= flat; ry = left;
+      out.rx = rx; out.ry = ry; out.rz = rz;
+      out.nx = ry * tz - rz * ty;
+      out.ny = rz * tx - rx * tz;
+      out.nz = rx * ty - ry * tx;
+    }
     return out;
   }
 

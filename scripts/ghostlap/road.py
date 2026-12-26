@@ -145,14 +145,14 @@ def heights_from_cars(laps: list[tuple[np.ndarray, np.ndarray]], count: int, len
     return gaussian_filter1d(np.median(stack, axis=0), HEIGHT_SMOOTH_M * count / length, mode="wrap")
 
 
-def settle_terrain(terrain: dict, centre: np.ndarray, up: np.ndarray) -> dict:
+def settle_terrain(terrain: dict, centre: np.ndarray, up: np.ndarray, clutter_m: float = CLUTTER_M) -> dict:
     """The ground around a circuit with its buildings taken off, meeting the road.
 
-    Opening the surface model removes whatever is narrower than `CLUTTER_M`.
+    Opening the surface model removes whatever is narrower than `clutter_m`.
     What is left is then moved by its error at the road, nearest road first.
     """
     nx, ny, spacing = terrain["nx"], terrain["ny"], terrain["spacing_m"]
-    size = max(3, int(round(CLUTTER_M / spacing)) | 1)
+    size = max(3, int(round(clutter_m / spacing)) | 1)
     bare = grey_opening(np.array(terrain["u_dm"], float).reshape(ny, nx) / 10, size=size, mode="nearest")
     bare = gaussian_filter(bare, 1.0, mode="nearest")
 

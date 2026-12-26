@@ -97,8 +97,42 @@ export default function AttributionsPage() {
                   OpenStreetMap
                 </a>
               </td>
-              <td>Buildings and woodland around the 3D circuits</td>
+              <td>
+                Buildings and woodland around the 3D circuits; run-off, barriers, stands, water, bridges and tunnels
+                around Ghost laps
+              </td>
               <td>© OpenStreetMap contributors, Open Database License</td>
+            </tr>
+            <tr>
+              <td>
+                <a
+                  href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Mapzen Terrain Tiles
+                </a>
+              </td>
+              <td>Height of the land around the 3D circuits and Ghost laps, out to the horizon</td>
+              <td>Open data from national surveys, listed at the link</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="https://polyhaven.com" target="_blank" rel="noopener noreferrer">
+                  Poly Haven
+                </a>
+              </td>
+              <td>Scanned tarmac, grass, gravel, concrete, roofs and trees in Ghost laps</td>
+              <td>CC0, public domain</td>
+            </tr>
+            <tr>
+              <td>
+                <a href="https://ambientcg.com" target="_blank" rel="noopener noreferrer">
+                  ambientCG
+                </a>
+              </td>
+              <td>Building fronts in Ghost laps</td>
+              <td>CC0, public domain</td>
             </tr>
           </tbody>
         </table>

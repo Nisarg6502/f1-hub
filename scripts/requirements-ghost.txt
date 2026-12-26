@@ -1,0 +1,8 @@
+# For the ghost lap bakes that are run by hand (build_ghost_surroundings.py,
+# build_ghost_art.py, build_ghost_liveries.py) and their tests.
+#
+# Not in requirements.txt on purpose: that one goes into the track geometry
+# job's image (Dockerfile.trackgeo), which has no use for any of this.
+-r requirements.txt
+opencv-python-headless>=4.7
+Pillow>=10

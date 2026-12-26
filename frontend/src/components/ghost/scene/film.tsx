@@ -3,8 +3,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { BlendFunction, Effect, EffectAttribute } from "postprocessing";
-import { Matrix4, Uniform, Vector3, type Texture } from "three";
+import { Matrix4, Uniform, Vector2, Vector3, type Texture } from "three";
 
+import { lookFor } from "@/lib/ghost/conditions";
 import type { GhostRuntime } from "../runtime";
 import type { AirUniforms } from "./air";
 
@@ -165,6 +166,12 @@ const FILM = /* glsl */ `
   uniform float uPunch;
   /** 1 when it is being shown as a film. */
   uniform float uReel;
+  /** The eye opening up in a tunnel. */
+  uniform float uIris;
+  uniform vec3 uGain;
+  uniform vec3 uLift;
+  uniform vec3 uGamma;
+  uniform vec2 uColour;
   uniform sampler2D uGrainMap;
 
   float gCube(float x) { return x * x * x; }
@@ -208,6 +215,15 @@ const FILM = /* glsl */ `
 
   void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
     vec3 col = max(inputColor.rgb, 0.0);
+    {
+      // The edge a broadcast camera puts on everything. Never on a highlight.
+      vec3 round_ = textureLod(inputBuffer, uv + vec2(texelSize.x, 0.0), 0.0).rgb + textureLod(inputBuffer, uv - vec2(texelSize.x, 0.0), 0.0).rgb
+        + textureLod(inputBuffer, uv + vec2(0.0, texelSize.y), 0.0).rgb + textureLod(inputBuffer, uv - vec2(0.0, texelSize.y), 0.0).rgb;
+      vec3 crisp = col - round_ * 0.25;
+      float bright = max(col.r, max(col.g, col.b));
+      col = max(col + clamp(crisp, -0.05 * bright - 0.002, 0.05 * bright + 0.002) * 0.55 * (1.0 - smoothstep(1.5, 4.0, bright)), 0.0);
+    }
+    col *= uIris;
     if (uGlass > 0.0) {
       vec3 drop = onLens(uv);
       if (drop.z > 0.0) {
@@ -225,10 +241,11 @@ const FILM = /* glsl */ `
     // AgX keeps every highlight and hands back a flat picture. Put the snap in.
     vec3 snapped = shown * shown * (3.0 - 2.0 * shown);
     shown = mix(shown, mix(snapped, snapped * snapped * (3.0 - 2.0 * snapped), max(uPunch - 1.0, 0.0)), min(uPunch, 1.0));
+    // The grade: lift, gamma, gain, then how much colour, and how much of it green.
+    shown = pow(max(shown * uGain + uLift * (1.0 - shown), 0.0), uGamma);
     float grey = dot(shown, vec3(0.2126, 0.7152, 0.0722));
-    shown = max(mix(vec3(grey), shown, mix(1.20, 1.16, uSoak)), 0.0);
-    // Cool in the shadows, warm in the lights; colder still in the wet.
-    shown += (vec3(-0.010, 0.000, 0.016) * (1.0 - grey) + vec3(0.012, 0.005, -0.010) * grey) * mix(1.0, 1.5, uSoak);
+    float leafy = clamp((shown.g - max(shown.r * 0.92, shown.b)) * 5.0, 0.0, 1.0);
+    shown = max(mix(vec3(grey), shown, 1.09 * uColour.x * mix(1.0, uColour.y, leafy)), 0.0);
     if (uReel > 0.0) {
       // Less colour, deeper blacks, green-blue in the dark and warmth in the lights.
       float level = clamp(dot(shown, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
@@ -254,6 +271,11 @@ class FilmEffect extends Effect {
         ["uSoak", new Uniform(0)],
         ["uPunch", new Uniform(0.55)],
         ["uReel", new Uniform(0)],
+        ["uIris", new Uniform(1)],
+        ["uGain", new Uniform(new Vector3(1, 1, 1))],
+        ["uLift", new Uniform(new Vector3())],
+        ["uGamma", new Uniform(new Vector3(1, 1, 1))],
+        ["uColour", new Uniform(new Vector2(1, 1))],
         ["uGrainMap", new Uniform(grain)],
       ]),
     });
@@ -267,9 +289,22 @@ export const Film = forwardRef<FilmEffect, { runtime: GhostRuntime; air: AirUnif
     useImperativeHandle(ref, () => effect, [effect]);
     const live = useRef({ effect, air });
     useEffect(() => { live.current = { effect, air }; }, [effect, air]);
-    useFrame(() => {
+    const iris = useRef(1);
+    useFrame((_, delta) => {
       const { uniforms } = live.current.effect;
       const weather = live.current.air;
+      const { grade } = lookFor(runtime.conditions, runtime.state.weather);
+      // A map is a drawing. Nobody grades a drawing.
+      const how = 1 - runtime.mapView;
+      const towards = (values: readonly number[], rest: number) => values.map((value) => rest + (value - rest) * how) as [number, number, number];
+      uniforms.get("uGain")!.value.set(...towards(grade.gain, 1));
+      uniforms.get("uLift")!.value.set(...towards(grade.lift, 0));
+      uniforms.get("uGamma")!.value.set(...towards(grade.gamma, 1));
+      uniforms.get("uColour")!.value.set(...towards([grade.saturation, grade.green], 1).slice(0, 2));
+      // It takes a moment to see in the dark, and a shorter one to come back out.
+      const wanted = 1 + 1.1 * runtime.cover * weather.uDay.value;
+      iris.current += (wanted - iris.current) * (runtime.view.cut || still ? 1 : 1 - Math.exp(-Math.min(0.1, delta) * (wanted > iris.current ? 2.4 : 4.5)));
+      uniforms.get("uIris")!.value = iris.current;
       uniforms.get("uClock")!.value = still ? 0 : runtime.clock + 100;
       uniforms.get("uFlicker")!.value = still ? 0 : runtime.now % 997;
       uniforms.get("uSoak")!.value = weather.uWet.value;

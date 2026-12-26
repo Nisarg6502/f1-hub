@@ -7,7 +7,7 @@
  * what makes it read as a real object rather than a coloured one.
  */
 
-import { Color, DoubleSide, MeshPhysicalMaterial, type IUniform, type Texture } from "three";
+import { Color, DoubleSide, MeshPhysicalMaterial, Vector3, type IUniform, type Texture } from "three";
 
 import { dress, type AirUniforms } from "./air";
 import { PART } from "./car-model";
@@ -30,6 +30,10 @@ export interface CarUniforms {
   /** km/h. */
   /** How far the water on the paint has been blown back. */
   uRun: IUniform<number>;
+  /** 1 in a tunnel, how far round the lap that is, and which way is sideways. */
+  uUnder: IUniform<number>;
+  uAlong: IUniform<number>;
+  uAcross: IUniform<Vector3>;
 }
 
 const is = (part: number) => `(abs(vPart - ${part}.0) < 0.5)`;
@@ -49,6 +53,9 @@ export function carMaterial(
     uBeacon: { value: 0 },
     uSpin: { value: 0 },
     uRun: { value: 0 },
+    uUnder: { value: 0 },
+    uAlong: { value: 0 },
+    uAcross: { value: new Vector3(1, 0, 0) },
   };
   const material = new MeshPhysicalMaterial({
     color: "#ffffff", roughness: 0.5, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.045, side: DoubleSide,
@@ -79,6 +86,9 @@ export function carMaterial(
       uniform float uBeacon;
       uniform float uSpin;
       uniform float uRun;
+      uniform float uUnder;
+      uniform float uAlong;
+      uniform vec3 uAcross;
       ${LIVERY_LOOKUP}
       float gRough;
       float gMetal;
@@ -246,6 +256,26 @@ export function carMaterial(
           clearcoatSpecularIndirect *= dull * smoothstep(0.02, 0.5, open);
         #endif
         reflectedLight.directDiffuse *= mix(open, 1.0, 0.55);
+        if (uUnder > 0.0) {
+          // In a tunnel there is no sky to reflect. There are two rows of lamps, and
+          // they run over the paint one after another.
+          vec3 back = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
+          float up = max(back.y, 0.02), side = dot(back, uAcross);
+          float onward = dot(back, cross(uAcross, vec3(0.0, 1.0, 0.0)));
+          float row = exp(-gPow(abs(abs(side) / up - 1.15) * 2.1, 2.0)) * smoothstep(0.02, 0.25, back.y);
+          float lamp = smoothstep(0.25, 0.40, abs(fract((uAlong + clamp(onward / up, -9.0, 9.0) * 4.0) / 6.4) - 0.5) * 2.0);
+          float shine = 0.05 + 0.75 * gPow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 4.0);
+          vec3 seen = vec3(1.0, 0.80, 0.52) * (0.03 + 3.4 * row * lamp) * shine * open;
+          float dim = 1.0 - uUnder;
+          reflectedLight.directDiffuse *= dim;
+          reflectedLight.directSpecular *= dim;
+          reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, diffuseColor.rgb * vec3(1.0, 0.78, 0.50) * open * (0.16 + 0.42 * max(inverseTransformDirection(geometryNormal, viewMatrix).y, 0.0)), uUnder);
+          reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, seen, uUnder);
+          #ifdef USE_CLEARCOAT
+            clearcoatSpecularIndirect *= dim;
+            clearcoatSpecularDirect *= dim;
+          #endif
+        }
       }`,
   });
   return { material, uniforms };

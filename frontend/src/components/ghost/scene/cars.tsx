@@ -30,6 +30,7 @@ import { carMaterial } from "./car-material";
 import { buildCarBody, buildFrontFlaps, buildRearFlap, buildWheel, FLAPS, WHEEL_RADIUS, WHEELS } from "./car-model";
 import { houseSheet, kitSheet } from "./livery";
 import { REFLECTED_MASK } from "./mirror";
+import { coverAt, type Tunnel } from "./overhead";
 import { beaconAt } from "./wake";
 
 interface Parts {
@@ -44,8 +45,8 @@ interface Parts {
 const SHUTTER = 0.0105;
 
 /** Every car that could be on track, sharing one set of geometry. */
-export default function Cars({ runtime, ids, air, fine }: {
-  runtime: GhostRuntime; ids: readonly string[]; air: AirUniforms; fine: boolean;
+export default function Cars({ runtime, ids, air, fine, tunnels }: {
+  runtime: GhostRuntime; ids: readonly string[]; air: AirUniforms; fine: boolean; tunnels: readonly Tunnel[];
 }) {
   const parts = useMemo<Parts>(
     () => ({
@@ -74,7 +75,7 @@ export default function Cars({ runtime, ids, air, fine }: {
     standings.current = new Map(cars.map((car, i) => [car.id, found[i]]));
   }, -1.5);
   return ids.map((id) => (
-    <Car key={id} runtime={runtime} id={id} parts={parts} air={air} shade={shade} fine={fine} standings={standings} />
+    <Car key={id} runtime={runtime} id={id} parts={parts} air={air} shade={shade} fine={fine} standings={standings} tunnels={tunnels} />
   ));
 }
 
@@ -169,9 +170,9 @@ const ALONE: Standing = { solid: 1, order: 4.5 };
 
 const sizeOnScreen = (runtime: GhostRuntime) => 1 + runtime.mapView * (runtime.road.diagonal / 150);
 
-function Car({ runtime, id, parts, air, shade, fine, standings }: {
+function Car({ runtime, id, parts, air, shade, fine, standings, tunnels }: {
   runtime: GhostRuntime; id: string; parts: Parts; air: AirUniforms; shade: ShaderMaterial; fine: boolean;
-  standings: RefObject<Map<string, Standing>>;
+  standings: RefObject<Map<string, Standing>>; tunnels: readonly Tunnel[];
 }) {
   const root = useRef<Group>(null);
   const bodies = useRef<(Mesh | null)[]>([]);
@@ -250,6 +251,10 @@ function Car({ runtime, id, parts, air, shade, fine, standings }: {
     uniforms.uBrake.value += ((sample.braking ? 1 : 0) - uniforms.uBrake.value) * 0.35;
     uniforms.uBeacon.value = air.uWet.value * beaconAt(runtime.clock, runtime.onTrack().indexOf(who));
     uniforms.uRun.value = frame.rolled * 0.18 + runtime.clock * 0.4;
+    const at = ((sample.s % runtime.road.length) + runtime.road.length) % runtime.road.length;
+    uniforms.uUnder.value = coverAt(tunnels, at);
+    uniforms.uAlong.value = at;
+    uniforms.uAcross.value.copy(x);
     uniforms.uSpin.value = Math.min(1, ((sample.speed / 3.6) * SHUTTER) / WHEEL_RADIUS / 1.1);
     // Each thin car is drawn unseen just before its paint, to hide its own far
     // side. Any earlier and it would cut a hole in whoever is behind it.

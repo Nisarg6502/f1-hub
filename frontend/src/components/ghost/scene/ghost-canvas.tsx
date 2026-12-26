@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { PerformanceMonitor } from "@react-three/drei";
-import { Bloom, EffectComposer } from "@react-three/postprocessing";
+import { EffectComposer } from "@react-three/postprocessing";
 import type { EffectComposer as Composer } from "postprocessing";
 import { Source, WebGLRenderTarget, type Camera, type DepthTexture, type Material, type Scene } from "three";
 
-import type { TrackSceneryPayload } from "@/lib/track-scenery";
 import type { GhostRuntime } from "../runtime";
+import type { GhostArt, GhostWorld } from "../scenery";
 import { grainTexture } from "./air";
+import { Beams, Glow } from "./beams";
 import CameraRig from "./cameras";
 import Cars from "./cars";
 import { Film, Shutter } from "./film";
@@ -115,7 +116,14 @@ function Warm({ composer, onReady }: { composer: RefObject<Composer | null>; onR
     const look = () => {
       for (const material of waiting) {
         const { currentProgram } = gl.properties.get(material) as { currentProgram?: { isReady(): boolean } };
-        if (!currentProgram || currentProgram.isReady()) waiting.delete(material);
+        if (!currentProgram || currentProgram.isReady()) {
+          waiting.delete(material);
+          if (process.env.NODE_ENV !== "production") {
+            // Which shaders keep people waiting, for whoever next makes one longer.
+            const slow = ((window as unknown as { __warm?: string[] }).__warm ??= []);
+            slow.push(`${Math.round(performance.now() - started)} ${material.customProgramCacheKey().slice(0, 24) || material.type}`);
+          }
+        }
       }
       if (waiting.size === 0 || performance.now() - started > PATIENCE_MS) onReady();
       else timer = window.setTimeout(look, 20);
@@ -131,13 +139,15 @@ function Warm({ composer, onReady }: { composer: RefObject<Composer | null>; onR
 
 export default function GhostCanvas({
   runtime,
-  scenery,
+  around,
+  art,
   quality: wanted,
   reducedMotion,
   onReady,
 }: {
   runtime: GhostRuntime;
-  scenery: TrackSceneryPayload | null;
+  around: GhostWorld | null;
+  art: GhostArt | null;
   quality: Quality;
   reducedMotion: boolean;
   onReady: () => void;
@@ -170,9 +180,10 @@ export default function GhostCanvas({
     () => world && (
       <EffectComposer ref={composer} enabled={warm} multisampling={strain < (high ? 2 : 1) ? 4 : 0}>
         <Mist air={world.air} wakes={wakes} steps={high ? 44 : 26} rows={high ? [540, 460, 360, 270][strain] : [300, 260, 220, 180][strain]} />
+        <Beams runtime={runtime} air={world.air} steps={high ? (strain < 2 ? 18 : 10) : 8} />
         <Shutter runtime={runtime} taps={high ? (strain < 2 ? 14 : 9) : 6} still={reducedMotion} />
         {strain < 3 ? (
-          <Bloom intensity={0.42} luminanceThreshold={1.15} luminanceSmoothing={0.5} mipmapBlur radius={0.72} />
+          <Glow air={world.air} />
         ) : (
           <></>
         )}
@@ -195,7 +206,7 @@ export default function GhostCanvas({
     <Canvas
       shadows
       dpr={[Math.min(1, dpr), dpr]}
-      camera={{ fov: 50, near: 0.25, far: 9000, position: [0, 200, 0] }}
+      camera={{ fov: 50, near: 0.25, far: 20000, position: [0, 200, 0] }}
       gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
       onCreated={({ gl }) => gl.setClearColor("#0a0908")}
       style={{ touchAction: "none" }}
@@ -205,10 +216,10 @@ export default function GhostCanvas({
       {!warm && <Hold />}
       <Clock runtime={runtime} />
       <Drawn runtime={runtime} />
-      <World runtime={runtime} scenery={scenery} quality={wanted} onReady={ready} />
+      <World runtime={runtime} around={around} art={art} quality={wanted} onReady={ready} />
       {world && (
         <>
-          <Cars runtime={runtime} ids={ids} air={world.air} fine={high} />
+          <Cars runtime={runtime} ids={ids} air={world.air} fine={high} tunnels={world.tunnels} />
           <Sparks runtime={runtime} air={world.air} />
           <CameraRig runtime={runtime} shots={world.shots} reducedMotion={reducedMotion} />
           <Wakes runtime={runtime} air={world.air} wakes={wakes} most={high ? (strain < 2 ? 4 : 3) : 2} />

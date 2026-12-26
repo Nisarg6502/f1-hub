@@ -32,6 +32,19 @@ export type WeatherChoice = "real" | "dry" | "rain";
 
 export type Rgb = [number, number, number];
 
+/**
+ * A colourist's four controls: gain per channel, lift per channel, gamma per
+ * channel and saturation. `green` is the share of colour left in foliage, which
+ * no camera shows as bright as it is.
+ */
+export interface Grade {
+  gain: Rgb;
+  lift: Rgb;
+  gamma: Rgb;
+  saturation: number;
+  green: number;
+}
+
 export interface Look {
   /** Unit vector towards the main light, world axes (x east, y up, z south). */
   sun: Rgb;
@@ -56,6 +69,8 @@ export interface Look {
   /** Share of light lost to the air per metre. */
   haze: number;
   exposure: number;
+  /** How the picture is finished, once it is a picture. */
+  grade: Grade;
   /** Rubber: colour of the ring on the tyre. */
   compound: string;
 }
@@ -81,6 +96,16 @@ export function direction(azimuth: number, elevation: number): Rgb {
 const COMPOUNDS: Record<string, string> = {
   SOFT: "#e3242b", MEDIUM: "#f2c400", HARD: "#e9e9e6", INTERMEDIATE: "#2fa84f", WET: "#2f74d0",
 };
+
+const SUNNY: Grade = { gain: [1.03, 1.015, 1.0], lift: [-0.040, -0.038, -0.030], gamma: [1.10, 1.09, 1.07], saturation: 1.16, green: 0.72 };
+const GOLDEN: Grade = { gain: [1.09, 1.0, 0.885], lift: [-0.032, -0.036, -0.022], gamma: [1.02, 1.06, 1.12], saturation: 1.14, green: 0.78 };
+const SOAKED: Grade = { gain: [0.975, 1.0, 1.03], lift: [-0.010, -0.004, 0.006], gamma: [1.05, 1.02, 0.985], saturation: 0.9, green: 0.66 };
+const NIGHT: Grade = { gain: [1.03, 1.0, 1.01], lift: [-0.016, -0.011, 0.002], gamma: [1.06, 1.03, 0.975], saturation: 1.08, green: 0.8 };
+
+const blend = (a: Grade, b: Grade, t: number): Grade => ({
+  gain: mix(a.gain, b.gain, t), lift: mix(a.lift, b.lift, t), gamma: mix(a.gamma, b.gamma, t),
+  saturation: a.saturation + (b.saturation - a.saturation) * t, green: a.green + (b.green - a.green) * t,
+});
 
 /** Assumed for a round baked before conditions were recorded: a fine afternoon. */
 export const FINE: GhostConditions = {
@@ -150,12 +175,13 @@ export function lookFor(conditions: GhostConditions, choice: WeatherChoice, clou
     // At night the main light is the glow of all the floodlights together, from
     // high up: it is what puts a shadow under the car.
     sun: day > 0.02 ? direction(azimuth, Math.max(elevation, 3)) : direction(azimuth, 62),
-    sunLight: day > 0.02 ? sunLight : scale([1.0, 0.97, 0.92], rain ? 0.42 : 0.62),
+    sunLight: day > 0.02 ? sunLight : scale([1.0, 0.97, 0.92], rain ? 0.36 : 0.36),
     day, wet: wet ? 1 : 0, rain: rain ? 1 : 0, cloud, lamps,
     zenith, horizon, glow,
     bounce: scale(mix(horizon, zenith, 0.5), 0.34 + 0.3 * day * (1 - grey)),
     haze: rain ? (day > 0.5 ? 0.0024 : 0.0038) : wet ? 0.0013 : 0.00026 + 0.0003 * low * day,
-    exposure: day > 0.02 ? (grey > 0.5 ? 0.96 + 0.5 * (1 - dull) : 0.62 + 0.2 * low) : 1,
+    exposure: day > 0.02 ? (grey > 0.5 ? 1.1 + 0.5 * (1 - dull) : 0.72 + 0.2 * low) : 1,
+    grade: blend(blend(blend(SUNNY, GOLDEN, 1 - smooth(8, 24, elevation)), NIGHT, 1 - day), SOAKED, wet ? 0.85 : 0),
     compound: COMPOUNDS[
       choice === "real" ? (conditions.compound ?? "SOFT") : wet ? "INTERMEDIATE" : "SOFT"
     ] ?? COMPOUNDS.SOFT,

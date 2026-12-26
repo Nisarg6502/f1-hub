@@ -13,7 +13,9 @@
 import type { LapPlayer } from "./lap";
 import type { GhostLap } from "./types";
 
-const VERSION = 1;
+const VERSION = 2;
+/** Links and saved laps from before run-off was thirty metres wide. */
+const FIRST_VERSION = 1;
 const HEADER = 9;
 const STEP_M = 20;
 const DELTA_UNIT = 0.004;
@@ -64,6 +66,23 @@ function toBytes(text: string): Uint8Array | null {
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
+/** To ten metres from the middle of the road, ten centimetres a step. Beyond that somebody is in the gravel, and it matters less. */
+const NEAR_STEPS = 100;
+const FAR_UNIT = 1.2;
+
+function packLateral(metres: number): number {
+  const steps = Math.abs(metres) / LATERAL_UNIT;
+  const packed = steps <= NEAR_STEPS ? steps : NEAR_STEPS + (Math.abs(metres) - NEAR_STEPS * LATERAL_UNIT) / FAR_UNIT;
+  return Math.sign(metres) * Math.min(127, Math.round(packed));
+}
+
+/** The first version had one step size all the way out, and stopped at 12.7 m. */
+function unpackLateral(packed: number, version: number): number {
+  const steps = Math.abs(packed);
+  if (version === FIRST_VERSION || steps <= NEAR_STEPS) return packed * LATERAL_UNIT;
+  return Math.sign(packed) * (NEAR_STEPS * LATERAL_UNIT + (steps - NEAR_STEPS) * FAR_UNIT);
+}
+
 /**
  * `lap` as text. `player` plays it; `pole` is the lap it is measured against.
  *
@@ -88,14 +107,14 @@ export function encodeGhost(tag: GhostTag, player: LapPlayer, pole: LapPlayer): 
     const delta = Math.round((t - pole.timeAt(s)) / DELTA_UNIT);
     if (Math.abs(delta) > 32767) return null;
     view.setInt16(HEADER + k * 3, delta);
-    view.setInt8(HEADER + k * 3 + 2, clamp(Math.round(player.lateralAt(t) / LATERAL_UNIT), -127, 127));
+    view.setInt8(HEADER + k * 3 + 2, packLateral(player.lateralAt(t)));
   }
   bytes[bytes.length - 1] = checksum(bytes);
   return toText(bytes);
 }
 
 function readTag(bytes: Uint8Array): GhostTag | null {
-  if (bytes.length < HEADER + 4 || bytes[0] !== VERSION) return null;
+  if (bytes.length < HEADER + 4 || (bytes[0] !== VERSION && bytes[0] !== FIRST_VERSION)) return null;
   if (bytes[bytes.length - 1] !== checksum(bytes)) return null;
   const view = new DataView(bytes.buffer);
   const packed = view.getUint16(7);
@@ -154,7 +173,7 @@ export function decodeGhost(text: string, context: GhostContext): { tag: GhostTa
     if (s >= length - 1) break;
     at.push(s);
     delta.push(view.getInt16(HEADER + k * 3) * DELTA_UNIT);
-    lateral.push(view.getInt8(HEADER + k * 3 + 2) * LATERAL_UNIT);
+    lateral.push(unpackLateral(view.getInt8(HEADER + k * 3 + 2), bytes[0]));
   }
   lateral[0] = lateral[1];
   at.push(length);
