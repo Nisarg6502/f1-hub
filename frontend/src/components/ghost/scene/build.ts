@@ -11,17 +11,16 @@ import {
   BufferGeometry,
   Matrix4,
   Quaternion,
-  ShapeUtils,
-  Vector2,
   Vector3,
 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import type { IdealLap } from "@/lib/ghost/physics";
 import { KERB_M } from "@/lib/ghost/physics";
 import type { LapPlayer } from "@/lib/ghost/lap";
-import type { Road } from "@/lib/ghost/road";
-import type { GhostTrack } from "@/lib/ghost/types";
-import type { TrackSceneryPayload } from "@/lib/track-scenery";
+import { CONCRETE, type Road } from "@/lib/ghost/road";
+import type { Ground, LandMap } from "./ground";
+import type { Stand } from "./stands";
 
 /** Deterministic PRNG, so a circuit looks the same on every visit. */
 export function mulberry32(seed: number) {
@@ -61,11 +60,12 @@ export class RoadField {
   }
 
   /**
-   * Distance to the nearest road within about 80 m, and the height the ground
-   * should meet there. Where two parts of the lap are close (Suzuka crosses over
-   * itself) the ground belongs to whichever is lower.
+   * Distance to the nearest road within about 80 m, how far beyond its barrier
+   * that is, and the height the ground should meet there. Where two parts of the
+   * lap are close (Suzuka crosses over itself) the ground belongs to whichever
+   * is lower.
    */
-  near(x: number, z: number): { distance: number; index: number; floor: number; bank: number } {
+  near(x: number, z: number): { distance: number; beyond: number; index: number; floor: number; bank: number } {
     const road = this.road;
     let distance = Infinity;
     let index = -1;
@@ -84,7 +84,7 @@ export class RoadField {
         }
       }
     }
-    if (index < 0) return { distance, index, floor: 0, bank: 0 };
+    if (index < 0) return { distance, beyond: distance, index, floor: 0, bank: 0 };
     let floor = this.surfaceUnder(index, x, z);
     const apart = 70 / road.spacing;
     for (const i of close) {
@@ -92,18 +92,25 @@ export class RoadField {
       if (Math.min(along, road.count - along) < apart) continue;
       floor = Math.min(floor, road.center[i * 3 + 1]);
     }
-    return { distance, index, floor, bank: Math.abs(road.right[index * 3 + 1]) };
+    return { distance, beyond: distance - this.reach(index, x, z), index, floor, bank: Math.abs(road.right[index * 3 + 1]) };
   }
 
-  /** Height of the road surface plane at sample `i`, extended out to a point. */
+  /** From the centre of the road at sample `i` to its barrier, on the side a point is on. */
+  private reach(i: number, x: number, z: number): number {
+    const road = this.road;
+    const across = (x - road.center[i * 3]) * road.right[i * 3] + (z - road.center[i * 3 + 2]) * road.right[i * 3 + 2];
+    return across > 0 ? road.halfRight[i] + road.wallRight[i] : road.halfLeft[i] + road.wallLeft[i];
+  }
+
+  /** Height of the road and its run-off at sample `i`, carried on level from the barrier. */
   private surfaceUnder(i: number, x: number, z: number): number {
     const road = this.road;
     const dx = x - road.center[i * 3];
     const dz = z - road.center[i * 3 + 2];
     const along = Math.max(-6, Math.min(6, dx * road.tangent[i * 3] + dz * road.tangent[i * 3 + 2]));
     const across = dx * road.right[i * 3] + dz * road.right[i * 3 + 2];
-    const lat = Math.max(-road.halfLeft[i], Math.min(road.halfRight[i], across));
-    return road.center[i * 3 + 1] + road.tangent[i * 3 + 1] * along + road.right[i * 3 + 1] * lat;
+    const lat = Math.max(-road.halfLeft[i] - road.wallLeft[i], Math.min(road.halfRight[i] + road.wallRight[i], across));
+    return road.center[i * 3 + 1] + road.tangent[i * 3 + 1] * along + road.rise(i, lat);
   }
 
   /** Distance to the nearest road that is not the stretch around `index`. */
@@ -126,156 +133,6 @@ export class RoadField {
       }
     }
     return distance;
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* Ground                                                              */
-/* ------------------------------------------------------------------ */
-
-const GROUND_MARGIN_M = 420;
-const GROUND_MAX_SIDE = 280;
-/** The ground sits this far below the tarmac beside it. */
-const GROUND_DROP_M = 0.28;
-
-export class Ground {
-  readonly nx: number;
-  readonly nz: number;
-  readonly stepX: number;
-  readonly stepZ: number;
-  readonly x0: number;
-  readonly z0: number;
-  readonly heights: Float32Array;
-  readonly geometry: BufferGeometry;
-  readonly low: number;
-  readonly high: number;
-
-  constructor(road: Road, field: RoadField, track: GhostTrack, gap: number) {
-    this.x0 = road.min.x - GROUND_MARGIN_M;
-    this.z0 = road.min.z - GROUND_MARGIN_M;
-    const width = road.max.x - road.min.x + GROUND_MARGIN_M * 2;
-    const depth = road.max.z - road.min.z + GROUND_MARGIN_M * 2;
-    this.nx = Math.min(GROUND_MAX_SIDE, Math.ceil(width / 11) + 1);
-    this.nz = Math.min(GROUND_MAX_SIDE, Math.ceil(depth / 11) + 1);
-    this.stepX = width / (this.nx - 1);
-    this.stepZ = depth / (this.nz - 1);
-    this.heights = new Float32Array(this.nx * this.nz);
-
-    const terrain = track.terrain;
-    const far = (x: number, z: number): number => {
-      if (terrain) {
-        // Payload rows run north, world z runs south.
-        const u = (x - terrain.origin_e_m) / terrain.spacing_m;
-        const v = (-z - terrain.origin_n_m) / terrain.spacing_m;
-        const cu = Math.max(0, Math.min(terrain.nx - 1.001, u));
-        const cv = Math.max(0, Math.min(terrain.ny - 1.001, v));
-        const i = Math.floor(cu);
-        const j = Math.floor(cv);
-        const fu = cu - i;
-        const fv = cv - j;
-        const at = (a: number, b: number) => terrain.u_dm[b * terrain.nx + a] / 10;
-        return (
-          at(i, j) * (1 - fu) * (1 - fv) +
-          at(i + 1, j) * fu * (1 - fv) +
-          at(i, j + 1) * (1 - fu) * fv +
-          at(i + 1, j + 1) * fu * fv
-        );
-      }
-      // No elevation model: lay the ground through the road's own heights.
-      let sum = 0;
-      let weight = 0;
-      const stride = Math.max(1, Math.floor(road.count / 90));
-      for (let k = 0; k < road.count; k += stride) {
-        const dx = road.center[k * 3] - x;
-        const dz = road.center[k * 3 + 2] - z;
-        const w = 1 / (400 + dx * dx + dz * dz) ** 1.5;
-        sum += road.center[k * 3 + 1] * w;
-        weight += w;
-      }
-      return sum / weight - 1;
-    };
-
-    let low = Infinity;
-    let high = -Infinity;
-    const positions = new Float32Array(this.nx * this.nz * 3);
-    // 0 beside the road, 1 in open country. Drives the ground's colouring.
-    const wild = new Float32Array(this.nx * this.nz);
-    for (let j = 0; j < this.nz; j += 1) {
-      for (let i = 0; i < this.nx; i += 1) {
-        const k = j * this.nx + i;
-        const x = this.x0 + i * this.stepX;
-        const z = this.z0 + j * this.stepZ;
-        const near = field.near(x, z);
-        // The apron has to reach past the barrier by a whole cell, or the
-        // triangle that spans it would cut up through the verge.
-        const inner = 8 + gap + Math.max(this.stepX, this.stepZ) * 1.5;
-        const blend = Math.min(1, Math.max(0, (near.distance - inner) / 46));
-        const eased = blend * blend * (3 - 2 * blend);
-        const wilds = eased > 0 ? far(x, z) : 0;
-        const h =
-          eased >= 1
-            ? wilds
-            : // The grid is coarser than a banked road is wide, so give it more room there.
-              (near.floor - GROUND_DROP_M - near.bank * 5) * (1 - eased) + wilds * eased;
-        this.heights[k] = h;
-        wild[k] = eased;
-        positions[k * 3] = x;
-        positions[k * 3 + 2] = z;
-      }
-    }
-    // Halfway between two roads at different heights, the nearest one changes and
-    // the ground would jump. Let everything between them settle into a slope.
-    for (let pass = 0; pass < 36; pass += 1) {
-      for (let j = 1; j < this.nz - 1; j += 1) {
-        for (let i = 1; i < this.nx - 1; i += 1) {
-          const k = j * this.nx + i;
-          if (wild[k] <= 0 || wild[k] >= 1) continue;
-          const around = (this.heights[k - 1] + this.heights[k + 1] + this.heights[k - this.nx] + this.heights[k + this.nx]) / 4;
-          this.heights[k] += (around - this.heights[k]) * 0.9;
-        }
-      }
-    }
-    for (let k = 0; k < this.heights.length; k += 1) {
-      const h = this.heights[k];
-      positions[k * 3 + 1] = h;
-      low = Math.min(low, h);
-      high = Math.max(high, h);
-    }
-    this.low = low;
-    this.high = high;
-
-    const indices = new Uint32Array((this.nx - 1) * (this.nz - 1) * 6);
-    let o = 0;
-    for (let j = 0; j < this.nz - 1; j += 1) {
-      for (let i = 0; i < this.nx - 1; i += 1) {
-        const a = j * this.nx + i;
-        const c = a + this.nx;
-        indices.set([a, c, a + 1, a + 1, c, c + 1], o);
-        o += 6;
-      }
-    }
-    this.geometry = new BufferGeometry();
-    this.geometry.setAttribute("position", new BufferAttribute(positions, 3));
-    this.geometry.setAttribute("aWild", new BufferAttribute(wild, 1));
-    this.geometry.setIndex(new BufferAttribute(indices, 1));
-    this.geometry.computeVertexNormals();
-    this.geometry.computeBoundingSphere();
-  }
-
-  heightAt(x: number, z: number): number {
-    const u = Math.max(0, Math.min(this.nx - 1.001, (x - this.x0) / this.stepX));
-    const v = Math.max(0, Math.min(this.nz - 1.001, (z - this.z0) / this.stepZ));
-    const i = Math.floor(u);
-    const j = Math.floor(v);
-    const fu = u - i;
-    const fv = v - j;
-    const at = (a: number, b: number) => this.heights[b * this.nx + a];
-    return (
-      at(i, j) * (1 - fu) * (1 - fv) +
-      at(i + 1, j) * fu * (1 - fv) +
-      at(i, j + 1) * (1 - fu) * fv +
-      at(i + 1, j + 1) * fu * fv
-    );
   }
 }
 
@@ -437,103 +294,135 @@ export function buildKerbs(road: Road): BufferGeometry[] {
   });
 }
 
-/** Where there is room for something `lat` metres out, on one side. */
-function clearance(road: Road, field: RoadField, side: -1 | 1, gap: number): Uint8Array {
+/** Where a barrier can stand on one side: not on another piece of the road. */
+function clearance(road: Road, field: RoadField, side: -1 | 1): Uint8Array {
   const half = side === -1 ? road.halfLeft : road.halfRight;
+  const wall = side === -1 ? road.wallLeft : road.wallRight;
   const clear = new Uint8Array(road.count);
   for (let i = 0; i < road.count; i += 1) {
-    const lat = side * (half[i] + gap);
+    const lat = side * (half[i] + wall[i]);
     const x = road.center[i * 3] + road.right[i * 3] * lat;
     const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
     // On the inside of a tight corner the offset curve folds back on itself.
-    const folds = road.curvature[i] * lat > 0.82;
-    clear[i] = !folds && field.otherRoad(x, z, i) > 9.5 ? 1 : 0;
+    const folds = road.curvature[i] * lat > 0.86;
+    clear[i] = !folds && field.otherRoad(x, z, i) > half[i] + 0.9 ? 1 : 0;
   }
   return clear;
 }
 
-/** Barriers both sides, left out where they would stand on another piece of road. */
-export function buildBarriers(road: Road, field: RoadField, gap: number, height: number): BufferGeometry[] {
-  return ([-1, 1] as const).map((side) => {
-    const half = side === -1 ? road.halfLeft : road.halfRight;
-    const clear = clearance(road, field, side, gap);
-    return buildStrip(
-      road,
-      (i) => ({ lat: side * (half[i] + gap), up: -1.2 }),
-      (i) => ({ lat: side * (half[i] + gap), up: height }),
-      (i) => clear[i] === 1,
-      2,
-      () => [height + 1.2, side],
-    );
-  });
-}
+/** Height of the ground beside the barrier, above the centre of the road, plus `up`. */
+const beside = (road: Road, i: number, lat: number, up: number): StripPoint =>
+  ({ lat, up: road.rise(i, lat) - road.right[i * 3 + 1] * lat + up });
 
-export const FENCE_HEIGHT = 2.9;
-
-/** Tell the skyline about both barriers, `height` tall. */
-export function raiseBarriers(skyline: Skyline, road: Road, field: RoadField, gap: number, height: number) {
-  for (const side of [-1, 1] as const) {
-    const half = side === -1 ? road.halfLeft : road.halfRight;
-    const clear = clearance(road, field, side, gap);
-    for (let i = 0; i < road.count; i += 1) {
-      if (!clear[i]) continue;
-      const lat = side * (half[i] + gap);
-      const x = road.center[i * 3] + road.right[i * 3] * lat, z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
-      for (let along = 0; along < road.spacing; along += 1.5) {
-        skyline.addRail(x + road.tangent[i * 3] * along, z + road.tangent[i * 3 + 2] * along, road.center[i * 3 + 1] + height);
-      }
-    }
-  }
-}
-
-/** Catch fencing on top of the barrier: all round a street circuit, else where people sit. */
-export function buildFences(
-  road: Road, field: RoadField, gap: number, height: number, near: readonly Placement[] | null,
-): BufferGeometry[] {
-  const wanted = new Uint8Array(road.count).fill(near ? 0 : 1);
-  const reach = Math.round((STAND_LENGTH * 0.7) / road.spacing);
-  near?.forEach(({ s }) => {
-    const at = road.indexAt(s);
-    for (let k = -reach; k <= reach; k += 1) wanted[(at + k + road.count) % road.count] = 1;
-  });
-  return ([-1, 1] as const).map((side) => {
-    const half = side === -1 ? road.halfLeft : road.halfRight;
-    const clear = clearance(road, field, side, gap);
-    return buildStrip(
-      road,
-      (i) => ({ lat: side * (half[i] + gap + 0.05), up: height }),
-      (i) => ({ lat: side * (half[i] + gap + 0.05), up: height + FENCE_HEIGHT }),
-      (i) => clear[i] === 1 && wanted[i] === 1,
-      2,
-      () => [FENCE_HEIGHT, side],
-    );
-  });
-}
+export const STEEL_HEIGHT = 0.96;
+export const WALL_HEIGHT = 1.08;
 
 /**
- * Run-off, from the white line to the barrier.
- *
- * It lies in the plane of the road rather than on the ground mesh, because the
- * car can drive on it: the terrain grid is 11 m a cell and nothing would line up.
+ * Barriers both sides: the face, and for concrete the top and the back of it.
+ * Left out where they would stand on another piece of road.
  */
-export function buildVerges(road: Road, field: RoadField, gap: number): BufferGeometry[] {
+export function buildBarriers(road: Road, field: RoadField): { faces: BufferGeometry[]; tops: BufferGeometry[] } {
+  const faces: BufferGeometry[] = [], tops: BufferGeometry[] = [];
+  for (const side of [-1, 1] as const) {
+    const half = side === -1 ? road.halfLeft : road.halfRight;
+    const wall = side === -1 ? road.wallLeft : road.wallRight;
+    const kind = side === -1 ? road.kindLeft : road.kindRight;
+    const clear = clearance(road, field, side);
+    const height = (i: number) => (kind[i] === CONCRETE ? WALL_HEIGHT : STEEL_HEIGHT);
+    const lat = (i: number, more: number) => side * (half[i] + wall[i] + more);
+    faces.push(buildStrip(
+      road, (i) => beside(road, i, lat(i, 0), -1.2), (i) => beside(road, i, lat(i, 0), height(i)),
+      (i) => clear[i] === 1, 2, (i) => [height(i) + 1.2, side * kind[i]],
+    ));
+    tops.push(
+      buildStrip(
+        road, (i) => beside(road, i, lat(i, 0), height(i)), (i) => beside(road, i, lat(i, 0.32), height(i)),
+        (i) => clear[i] === 1 && kind[i] === CONCRETE, 2, () => [0.32, side * CONCRETE],
+      ),
+      buildStrip(
+        road, (i) => beside(road, i, lat(i, 0.32), -1.2), (i) => beside(road, i, lat(i, 0.32), height(i)),
+        (i) => clear[i] === 1 && kind[i] === CONCRETE, 2, (i) => [height(i) + 1.2, side * CONCRETE],
+      ),
+    );
+  }
+  return { faces, tops };
+}
+
+/** Tyres and foam in front of the wall, where a car that did not stop would arrive. */
+export function buildCushions(road: Road, field: RoadField, pole: LapPlayer): BufferGeometry[] {
+  const wanted: Record<-1 | 1, Uint8Array> = { [-1]: new Uint8Array(road.count), 1: new Uint8Array(road.count) };
+  for (const zone of brakingZones(pole, 10)) {
+    const apex = road.indexAt(zone.apex);
+    const side = road.curvature[apex] > 0 ? -1 : 1;
+    const metres = (m: number) => Math.round(m / road.spacing);
+    for (let k = -metres(38); k < metres(26); k += 1) wanted[side][(apex + k + road.count) % road.count] = 1;
+  }
   return ([-1, 1] as const).map((side) => {
     const half = side === -1 ? road.halfLeft : road.halfRight;
-    const clear = clearance(road, field, side, gap);
-    const width = (i: number) => (clear[i] === 1 ? gap + 0.5 : Math.min(gap, 2.2));
-    // Gravel lies where a car that misses the corner would end up.
-    const tight = new Uint8Array(road.count);
-    for (let i = 0; i < road.count; i += 1) if (road.curvature[i] * side < -0.0065) tight[i] = 1;
-    const metres = (m: number) => Math.round(m / road.spacing);
-    const trap = dilate(tight, metres(26), metres(44));
-    return buildStrip(
-      road,
-      (i) => ({ lat: side * (half[i] - 0.1), up: -0.03 }),
-      (i) => ({ lat: side * (half[i] + width(i)), up: -0.05 }),
-      () => true,
-      2,
-      (i) => [width(i) + 0.1, trap[i]],
-    );
+    const wall = side === -1 ? road.wallLeft : road.wallRight;
+    const clear = clearance(road, field, side);
+    const lat = (i: number, less: number) => side * (half[i] + wall[i] - less);
+    const keep = (i: number) => clear[i] === 1 && wanted[side][i] === 1 && wall[i] > 2.4;
+    const front = buildStrip(road, (i) => beside(road, i, lat(i, 1.0), -0.3), (i) => beside(road, i, lat(i, 1.0), 1.14), keep, 1, () => [1.44, side]);
+    const top = buildStrip(road, (i) => beside(road, i, lat(i, 1.0), 1.14), (i) => beside(road, i, lat(i, 0), 1.14), keep, 1, () => [1.0, side * 2]);
+    const both = mergeGeometries([front, top]);
+    front.dispose();
+    top.dispose();
+    return both;
+  });
+}
+
+export const FENCE_HEIGHT = 3.1;
+
+/** Tell the skyline about both barriers, and any fence on top. */
+export function raiseBarriers(skyline: Skyline, road: Road, field: RoadField, fenced: readonly Uint8Array[]) {
+  ([-1, 1] as const).forEach((side, k) => {
+    const half = side === -1 ? road.halfLeft : road.halfRight;
+    const wall = side === -1 ? road.wallLeft : road.wallRight;
+    const clear = clearance(road, field, side);
+    for (let i = 0; i < road.count; i += 1) {
+      if (!clear[i]) continue;
+      const lat = side * (half[i] + wall[i]);
+      const x = road.center[i * 3] + road.right[i * 3] * lat, z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
+      const top = road.center[i * 3 + 1] + road.rise(i, lat) + WALL_HEIGHT + (fenced[k][i] ? FENCE_HEIGHT : 0);
+      for (let along = 0; along < road.spacing; along += 1.5) {
+        skyline.addRail(x + road.tangent[i * 3] * along, z + road.tangent[i * 3 + 2] * along, top);
+      }
+    }
+  });
+}
+
+/** Where there is catch fencing: all round a street circuit, else in front of where people sit. */
+export function fenceAlong(road: Road, field: RoadField, stands: readonly Stand[] | null): Uint8Array[] {
+  return ([-1, 1] as const).map((side) => {
+    const wanted = new Uint8Array(road.count).fill(stands ? 0 : 1);
+    stands?.forEach(({ front }) => front.forEach(({ x, z }) => {
+      const { index, distance } = field.near(x, z);
+      if (index < 0 || distance > 75) return;
+      const across = (x - road.center[index * 3]) * road.right[index * 3] + (z - road.center[index * 3 + 2]) * road.right[index * 3 + 2];
+      if (Math.sign(across) !== side) return;
+      const reach = Math.round(16 / road.spacing);
+      for (let k = -reach; k <= reach; k += 1) wanted[(index + k + road.count) % road.count] = 1;
+    }));
+    return wanted;
+  });
+}
+
+/** The fence itself: up from the barrier, then leaning in over the track. */
+export function buildFences(road: Road, field: RoadField, wanted: readonly Uint8Array[]): BufferGeometry[] {
+  return ([-1, 1] as const).map((side, k) => {
+    const half = side === -1 ? road.halfLeft : road.halfRight;
+    const wall = side === -1 ? road.wallLeft : road.wallRight;
+    const clear = clearance(road, field, side);
+    const keep = (i: number) => clear[i] === 1 && wanted[k][i] === 1;
+    const at = (more: number, up: number) => (i: number) => beside(road, i, side * (half[i] + wall[i] + more), up);
+    const straight = STEEL_HEIGHT + FENCE_HEIGHT - 0.8;
+    const lower = buildStrip(road, at(0.16, STEEL_HEIGHT - 0.1), at(0.16, straight), keep, 2, () => [straight - STEEL_HEIGHT + 0.1, side]);
+    const upper = buildStrip(road, at(0.16, straight), at(-0.45, straight + 0.72), keep, 2, () => [0.94, side]);
+    const both = mergeGeometries([lower, upper]);
+    lower.dispose();
+    upper.dispose();
+    return both;
   });
 }
 
@@ -572,7 +461,7 @@ function facing(x: number, y: number, z: number, towardsX: number, towardsZ: num
 }
 
 /** Floodlight masts, alternating sides, never standing on another bit of road. */
-export function placeLights(road: Road, field: RoadField, ground: Ground, gap: number): Placement[] {
+export function placeLights(road: Road, field: RoadField, ground: Ground): Placement[] {
   const out: Placement[] = [];
   const pitch = 46;
   const count = Math.floor(road.length / pitch);
@@ -580,13 +469,12 @@ export function placeLights(road: Road, field: RoadField, ground: Ground, gap: n
     const s = (k + 0.5) * (road.length / count);
     const i = road.indexAt(s);
     const side = k % 2 === 0 ? 1 : -1;
-    const half = side === 1 ? road.halfRight[i] : road.halfLeft[i];
-    const lat = side * (half + gap + 1.4);
+    const lat = side * (road.edgeAt(s, side) + road.wallAt(s, side) + 1.4);
     if (road.curvature[i] * lat > 0.8) continue;
     const x = road.center[i * 3] + road.right[i * 3] * lat;
     const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
     if (field.otherRoad(x, z, i) < 12) continue;
-    const y = Math.min(ground.heightAt(x, z), road.center[i * 3 + 1]);
+    const y = Math.min(ground.heightAt(x, z), road.center[i * 3 + 1] + road.rise(i, lat));
     out.push({
       matrix: facing(x, y, z, -road.right[i * 3] * side, -road.right[i * 3 + 2] * side),
       s,
@@ -633,60 +521,34 @@ export function pitSide(road: Road): -1 | 1 {
   return side > 0 ? 1 : -1;
 }
 
-/** Grandstands: along the start straight, and looking into the big stops. */
-export function placeStands(
-  road: Road,
-  field: RoadField,
-  ground: Ground,
-  gap: number,
-  pole: LapPlayer,
-): (Placement & { pits: boolean })[] {
-  const out: (Placement & { pits: boolean })[] = [];
-  const inside = pitSide(road);
-  const spots: { s: number; side: -1 | 1 }[] = [];
+/** The pit building, in lengths, for a circuit that has none on the map. */
+export function placePits(road: Road, field: RoadField, ground: Ground, blocked: (x: number, z: number) => boolean): Placement[] {
+  const out: Placement[] = [];
+  const side = pitSide(road);
   for (let s = -230; s <= 160; s += STAND_LENGTH + 3) {
-    spots.push({ s, side: 1 }, { s, side: -1 });
-  }
-  for (const zone of brakingZones(pole, 7)) {
-    const i = road.indexAt(zone.apex);
-    // The outside of the corner is where the view, and the run-off, is.
-    const side: -1 | 1 = road.curvature[i] > 0 ? -1 : 1;
-    for (const offset of [-95, -58, -21, 40]) spots.push({ s: zone.apex + offset, side });
-  }
-  const taken: Vector3[] = [];
-  for (const spot of spots) {
-    const i = road.indexAt(spot.s);
-    const half = spot.side === 1 ? road.halfRight[i] : road.halfLeft[i];
-    const lat = spot.side * (half + gap + 4);
+    const i = road.indexAt(s);
     if (Math.abs(road.curvature[i]) > 0.012) continue;
-    const x = road.center[i * 3] + road.right[i * 3] * lat;
-    const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
-    if (field.otherRoad(x, z, i) < 30) continue;
-    if (field.near(x, z).distance < half + gap + 2.5) continue;
-    // The stand is as long as a lorry park: its far corners must clear the road too.
-    const overRoad = [-1, 0, 1].some((end) => [0, 9, STAND_DEPTH + 3].some((deep) => {
-      const along = (end * (STAND_LENGTH + 3)) / 2, out = spot.side * deep;
-      const px = x + road.tangent[i * 3] * along + road.right[i * 3] * out;
-      const pz = z + road.tangent[i * 3 + 2] * along + road.right[i * 3 + 2] * out;
-      const { distance, index } = field.near(px, pz);
-      return index >= 0 && distance < Math.max(road.halfLeft[index], road.halfRight[index]) + 2.5;
+    const lat = side * (road.edgeAt(s, side) + road.wallAt(s, side) + 4);
+    const at = (along: number, deep: number) => [
+      road.center[i * 3] + road.tangent[i * 3] * along + road.right[i * 3] * (lat + side * deep),
+      road.center[i * 3 + 2] + road.tangent[i * 3 + 2] * along + road.right[i * 3 + 2] * (lat + side * deep),
+    ] as const;
+    const clear = [-1, 0, 1].every((end) => [0, 9, STAND_DEPTH + 3].every((deep) => {
+      const [x, z] = at((end * (STAND_LENGTH + 3)) / 2, deep);
+      return !blocked(x, z) && field.near(x, z).beyond > 1.5;
     }));
-    if (overRoad) continue;
-    const spotAt = new Vector3(x, 0, z);
-    if (taken.some((other) => other.distanceTo(spotAt) < STAND_LENGTH)) continue;
-    taken.push(spotAt);
-    const y = Math.max(ground.heightAt(x, z), road.center[i * 3 + 1] - 1);
+    if (!clear) continue;
+    const [x, z] = at(0, 0);
     out.push({
-      matrix: facing(x, y, z, -road.right[i * 3] * spot.side, -road.right[i * 3 + 2] * spot.side),
-      pits: spot.side === inside && spot.s >= -230 && spot.s <= 160,
-      s: ((spot.s % road.length) + road.length) % road.length,
+      matrix: facing(x, Math.max(ground.heightAt(x, z), road.center[i * 3 + 1] - 1), z, -road.right[i * 3] * side, -road.right[i * 3 + 2] * side),
+      s: ((s % road.length) + road.length) % road.length,
     });
   }
   return out;
 }
 
 /** 150 / 100 / 50 boards before the big stops, on the outside of the corner. */
-export function placeBoards(road: Road, field: RoadField, gap: number, pole: LapPlayer) {
+export function placeBoards(road: Road, field: RoadField, pole: LapPlayer) {
   const out: (Placement & { metres: number })[] = [];
   for (const zone of brakingZones(pole, 8)) {
     const turn = road.curvature[road.indexAt(zone.apex)];
@@ -698,14 +560,13 @@ export function placeBoards(road: Road, field: RoadField, gap: number, pole: Lap
       const s = corner - metres;
       if (s < zone.from - 60) continue;
       const i = road.indexAt(s);
-      const half = side === 1 ? road.halfRight[i] : road.halfLeft[i];
-      const lat = side * (half + Math.min(gap - 0.6, 4));
+      const lat = side * (road.edgeAt(s, side) + Math.min(road.wallAt(s, side) - 0.6, 4));
       const x = road.center[i * 3] + road.right[i * 3] * lat;
       const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
       if (field.otherRoad(x, z, i) < 12) continue;
       out.push({
         matrix: facing(
-          x, road.center[i * 3 + 1] - 0.3, z, -road.tangent[i * 3], -road.tangent[i * 3 + 2],
+          x, road.center[i * 3 + 1] + road.rise(i, lat) - 0.3, z, -road.tangent[i * 3], -road.tangent[i * 3 + 2],
         ),
         s: ((s % road.length) + road.length) % road.length,
         metres,
@@ -716,84 +577,67 @@ export function placeBoards(road: Road, field: RoadField, gap: number, pole: Lap
 }
 
 /* ------------------------------------------------------------------ */
-/* Trees and buildings                                                 */
+/* Trees                                                               */
 /* ------------------------------------------------------------------ */
 
-function insideRing(x: number, n: number, ring: number[]): boolean {
+function insideRing(x: number, z: number, ring: readonly number[]): boolean {
   let inside = false;
   const count = ring.length / 2;
   for (let i = 0, j = count - 1; i < count; j = i, i += 1) {
-    const ei = ring[i * 2] / 10;
-    const ni = ring[i * 2 + 1] / 10;
-    const ej = ring[j * 2] / 10;
-    const nj = ring[j * 2 + 1] / 10;
-    if (ni > n !== nj > n && x < ((ej - ei) * (n - ni)) / (nj - ni) + ei) inside = !inside;
+    const xi = ring[i * 2], zi = ring[i * 2 + 1], xj = ring[j * 2], zj = ring[j * 2 + 1];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
   }
   return inside;
 }
 
-const ringBox = (ring: number[]) => {
-  let eMin = Infinity, eMax = -Infinity, nMin = Infinity, nMax = -Infinity;
-  for (let i = 0; i < ring.length; i += 2) {
-    eMin = Math.min(eMin, ring[i] / 10);
-    eMax = Math.max(eMax, ring[i] / 10);
-    nMin = Math.min(nMin, ring[i + 1] / 10);
-    nMax = Math.max(nMax, ring[i + 1] / 10);
-  }
-  return { ring, eMin, eMax, nMin, nMax };
-};
-
-/** x, y, z, radius, height per tree. */
+/** x, y, z, radius, height per tree: the mapped ones, then woods where the map has woods. */
 export function plantTrees(
   road: Road,
   field: RoadField,
   ground: Ground,
-  gap: number,
-  scenery: TrackSceneryPayload | null,
+  land: LandMap | null,
+  mapped: readonly number[],
+  blocked: (x: number, z: number) => boolean,
   options: { limit: number; density: number; seed: number },
 ): Float32Array {
   const random = mulberry32(options.seed);
-  const woods = (scenery?.woods_dm ?? []).map(ringBox);
-  const holes = (scenery?.wood_holes_dm ?? []).map(ringBox);
-  const roofs = (scenery?.buildings ?? []).map((building) => ringBox(building.ring_dm));
-  const inAny = (boxes: ReturnType<typeof ringBox>[], x: number, n: number) =>
-    boxes.some(
-      (box) =>
-        x >= box.eMin && x <= box.eMax && n >= box.nMin && n <= box.nMax && insideRing(x, n, box.ring),
-    );
   const spots: number[] = [];
-  const clear = 8 + gap + 6;
-  const add = (x: number, z: number) => {
-    if (inAny(roofs, x, -z)) return;
-    const height = 7 + random() * 9;
-    spots.push(x, ground.heightAt(x, z) - 0.4, z, 2.2 + random() * 1.9, height);
+  const add = (x: number, z: number, short = 1) => {
+    if (blocked(x, z)) return;
+    const height = (8 + random() * 8) * short;
+    spots.push(x, ground.heightAt(x, z) - 0.35, z, 2.2 + random() * 1.9, height);
   };
-
-  for (let i = 0; i < (scenery?.trees_dm.length ?? 0); i += 2) {
-    const x = scenery!.trees_dm[i] / 10;
-    const z = -scenery!.trees_dm[i + 1] / 10;
-    const near = field.near(x, z).distance;
-    if (near > clear && near < 200) add(x, z);
+  const cell = 5.5;
+  const used = new Set<number>();
+  const keyOf = (x: number, z: number) => (Math.floor(x / cell) + 4096) * 8192 + Math.floor(z / cell) + 4096;
+  // Nearest the road first, so that it is the far ones a phone goes without.
+  const singles = Array.from({ length: mapped.length / 2 }, (_, i) => ({ x: mapped[i * 2] / 10, z: -mapped[i * 2 + 1] / 10 }))
+    .map((tree) => ({ ...tree, beyond: field.near(tree.x, tree.z).beyond }))
+    .sort((a, b) => a.beyond - b.beyond);
+  for (const { x, z, beyond } of singles) {
+    if (beyond < 2.2 || spots.length / 5 >= options.limit * 0.6) continue;
+    used.add(keyOf(x, z));
+    add(x, z, 0.85);
   }
   // Walk the lap and plant beside it. Trees the camera can never get near are
-  // not worth drawing, so nothing goes further out than about 130 m.
-  const cell = 9;
-  const used = new Set<number>();
-  for (let i = 0; i < road.count && spots.length / 5 < options.limit; i += Math.round(7 / road.spacing)) {
-    for (let k = 0; k < 5; k += 1) {
+  // not worth drawing, so nothing goes further out than about 190 m.
+  const rounds = 14;
+  for (let round = 0; round < rounds; round += 1) {
+    for (let i = round % 3; i < road.count && spots.length / 5 < options.limit; i += Math.round(6 / road.spacing)) {
       const side = random() < 0.5 ? -1 : 1;
-      const lat = side * (clear + 6 + random() ** 1.5 * 115);
-      const x = road.center[i * 3] + road.right[i * 3] * lat + (random() - 0.5) * 6;
-      const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat + (random() - 0.5) * 6;
-      const key = (Math.floor(x / cell) + 4096) * 8192 + Math.floor(z / cell) + 4096;
+      const from = side === 1 ? road.halfRight[i] + road.wallRight[i] : road.halfLeft[i] + road.wallLeft[i];
+      const lat = side * (from + 3.5 + ((round + random()) / rounds) ** 1.35 * 185);
+      const x = road.center[i * 3] + road.right[i * 3] * lat + (random() - 0.5) * 5;
+      const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat + (random() - 0.5) * 5;
+      const key = keyOf(x, z);
       if (used.has(key)) continue;
-      const mapped = woods.length > 0;
-      // Where OpenStreetMap has mapped the woodland, only plant inside it.
-      const wanted = mapped
-        ? inAny(woods, x, -z) && !inAny(holes, x, -z)
-        : Math.sin(x * 0.011) + Math.cos(z * 0.013) + Math.sin((x + z) * 0.006) >
-          1.5 - options.density * 2;
-      if (!wanted || field.near(x, z).distance < clear) continue;
+      const what = land?.at(x, z);
+      const bare = what ? what.tarmac + what.water + what.gravel + what.paving * 0.8 : 0;
+      if (bare > 0.35) continue;
+      const wanted = what && what.wood > 0.5
+        || (!what || what.wood < 0.2) && Math.sin(x * 0.011) + Math.cos(z * 0.013) + Math.sin((x + z) * 0.006)
+          > (land ? 2.35 : 1.5) - options.density * (land ? 1.1 : 2);
+      if (!wanted || field.near(x, z).beyond < 3) continue;
       used.add(key);
       add(x, z);
     }
@@ -801,167 +645,30 @@ export function plantTrees(
   return new Float32Array(spots.slice(0, options.limit * 5));
 }
 
-export interface CityGeometry {
-  walls: BufferGeometry;
-  roofs: BufferGeometry;
-  /** Footprints that were drawn, with the height of their roof. */
-  blocks: { ring: number[]; top: number }[];
-}
-
-interface Block {
-  /** World x/z pairs. */
-  ring: number[];
-  height: number;
-}
-
-function inventBlocks(road: Road, field: RoadField, gap: number, seed: number, tall: number): Block[] {
-  const random = mulberry32(seed);
-  const blocks: Block[] = [];
-  const taken: { x: number; z: number; r: number }[] = [];
-  for (let i = 0; i < road.count; i += Math.round(15 / road.spacing)) {
-    for (const side of [-1, 1]) {
-      for (const depth of [0, 1, 2]) {
-        const w = 14 + random() * 20;
-        const d = 12 + random() * 18;
-        const radius = Math.hypot(w, d) / 2;
-        const lat = side * (8 + gap + 14 + radius + depth * 48 + random() * 16);
-        const x = road.center[i * 3] + road.right[i * 3] * lat;
-        const z = road.center[i * 3 + 2] + road.right[i * 3 + 2] * lat;
-        if (random() < 0.25) continue;
-        if (field.near(x, z).distance < radius + 8 + gap + 5) continue;
-        if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius + 2)) continue;
-        taken.push({ x, z, r: radius });
-        const tx = road.tangent[i * 3];
-        const tz = road.tangent[i * 3 + 2];
-        const corners = [[-w, -d], [w, -d], [w, d], [-w, d]].flatMap(([a, b]) => [
-          x + (tx * a - tz * b) / 2,
-          z + (tz * a + tx * b) / 2,
-        ]);
-        blocks.push({ ring: corners, height: 10 + random() ** 2.2 * tall * (0.6 + depth * 0.4) });
-      }
+/** Is this spot inside any of these outlines? */
+export function outlines(rings: readonly (readonly number[])[]): (x: number, z: number) => boolean {
+  const boxes = rings.map((ring) => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < ring.length; i += 2) {
+      x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]);
+      z0 = Math.min(z0, ring[i + 1]); z1 = Math.max(z1, ring[i + 1]);
     }
-  }
-  return blocks;
-}
-
-/**
- * Buildings, as one buffer of walls and one of roofs.
- *
- * Real footprints where the scenery bake has them. `invent` stands in for
- * street circuits it does not cover yet.
- */
-export function buildCity(
-  road: Road,
-  field: RoadField,
-  ground: Ground,
-  gap: number,
-  scenery: TrackSceneryPayload | null,
-  invent: { seed: number; tall: number } | null,
-): CityGeometry | null {
-  let blocks: Block[] = [];
-  if (scenery) {
-    for (const building of scenery.buildings) {
-      const ring: number[] = [];
-      let nearest = Infinity;
-      const count = building.ring_dm.length / 2;
-      for (let k = 0; k < count; k += 1) {
-        const x = building.ring_dm[k * 2] / 10;
-        const z = -building.ring_dm[k * 2 + 1] / 10;
-        ring.push(x, z);
-        nearest = Math.min(nearest, field.near(x, z).distance);
-        // Midpoints too: a long wall can cross the road between two far corners.
-        const j = (k + 1) % count;
-        nearest = Math.min(
-          nearest,
-          field.near(
-            (x + building.ring_dm[j * 2] / 10) / 2,
-            (z - building.ring_dm[j * 2 + 1] / 10) / 2,
-          ).distance,
-        );
-      }
-      // Anything reaching onto the circuit is a bridge, a tunnel roof or a loose
-      // outline. None of them can be told apart from here, and a wall across
-      // the track is the one mistake that cannot be shipped.
-      if (nearest < 8 + gap + 1.5) continue;
-      blocks.push({ ring, height: Math.max(4, building.h_dm / 10) });
-    }
-  }
-  if (blocks.length < 12 && invent) {
-    blocks = blocks.concat(inventBlocks(road, field, gap, invent.seed, invent.tall));
-  }
-  if (blocks.length === 0) return null;
-
-  const wallPositions: number[] = [];
-  const wallNormals: number[] = [];
-  const wallUvs: number[] = [];
-  const wallSeeds: number[] = [];
-  const wallIndices: number[] = [];
-  const roofPositions: number[] = [];
-  const roofIndices: number[] = [];
-  const drawn: CityGeometry["blocks"] = [];
-  blocks.forEach((block, id) => {
-    const count = block.ring.length / 2;
-    if (count < 3) return;
-    let area = 0;
-    let base = Infinity;
-    for (let k = 0; k < count; k += 1) {
-      const j = (k + 1) % count;
-      area += block.ring[k * 2] * block.ring[j * 2 + 1] - block.ring[j * 2] * block.ring[k * 2 + 1];
-      base = Math.min(base, ground.heightAt(block.ring[k * 2], block.ring[k * 2 + 1]));
-    }
-    if (Math.abs(area) < 24) return;
-    base -= 1;
-    const top = base + 1 + block.height;
-    drawn.push({ ring: block.ring, top });
-    const sense = area > 0 ? 1 : -1;
-    let run = 0;
-    const seed = ((id * 0.61803398875) % 1) + 0.001;
-    for (let k = 0; k < count; k += 1) {
-      const j = (k + 1) % count;
-      const x0 = block.ring[k * 2], z0 = block.ring[k * 2 + 1];
-      const x1 = block.ring[j * 2], z1 = block.ring[j * 2 + 1];
-      const length = Math.hypot(x1 - x0, z1 - z0);
-      if (length < 0.2) continue;
-      const nx = (sense * (z1 - z0)) / length;
-      const nz = (-sense * (x1 - x0)) / length;
-      const v = wallPositions.length / 3;
-      wallPositions.push(x0, base, z0, x1, base, z1, x1, top, z1, x0, top, z0);
-      for (let q = 0; q < 4; q += 1) {
-        wallNormals.push(nx, 0, nz);
-        wallSeeds.push(seed);
-      }
-      const height = top - base;
-      wallUvs.push(run, 0, run + length, 0, run + length, height, run, height);
-      run += length;
-      wallIndices.push(v, v + 1, v + 2, v, v + 2, v + 3);
-    }
-    const start = roofPositions.length / 3;
-    const contour: Vector2[] = [];
-    for (let k = 0; k < count; k += 1) {
-      roofPositions.push(block.ring[k * 2], top, block.ring[k * 2 + 1]);
-      contour.push(new Vector2(block.ring[k * 2], block.ring[k * 2 + 1]));
-    }
-    for (const face of ShapeUtils.triangulateShape(contour, [])) {
-      roofIndices.push(start + face[0], start + face[1], start + face[2]);
-    }
+    return { ring, x0: x0 - 1.5, x1: x1 + 1.5, z0: z0 - 1.5, z1: z1 + 1.5 };
   });
-  if (wallIndices.length === 0) return null;
-
-  const walls = new BufferGeometry();
-  walls.setAttribute("position", new BufferAttribute(new Float32Array(wallPositions), 3));
-  walls.setAttribute("normal", new BufferAttribute(new Float32Array(wallNormals), 3));
-  walls.setAttribute("uv", new BufferAttribute(new Float32Array(wallUvs), 2));
-  walls.setAttribute("aSeed", new BufferAttribute(new Float32Array(wallSeeds), 1));
-  walls.setIndex(wallIndices);
-  walls.computeBoundingSphere();
-  const roofs = new BufferGeometry();
-  roofs.setAttribute("position", new BufferAttribute(new Float32Array(roofPositions), 3));
-  const up = new Float32Array(roofPositions.length);
-  for (let i = 1; i < up.length; i += 3) up[i] = 1;
-  roofs.setAttribute("normal", new BufferAttribute(up, 3));
-  roofs.setIndex(roofIndices);
-  roofs.computeBoundingSphere();
-  return { walls, roofs, blocks: drawn };
+  const size = 60;
+  const cells = new Map<number, typeof boxes>();
+  const key = (i: number, j: number) => (i + 4096) * 8192 + j + 4096;
+  for (const box of boxes) {
+    for (let i = Math.floor(box.x0 / size); i <= Math.floor(box.x1 / size); i += 1) {
+      for (let j = Math.floor(box.z0 / size); j <= Math.floor(box.z1 / size); j += 1) {
+        const at = key(i, j), cell = cells.get(at);
+        if (cell) cell.push(box);
+        else cells.set(at, [box]);
+      }
+    }
+  }
+  return (x, z) => (cells.get(key(Math.floor(x / size), Math.floor(z / size))) ?? [])
+    .some((box) => x >= box.x0 && x <= box.x1 && z >= box.z0 && z <= box.z1 && insideRing(x, z, box.ring));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1017,20 +724,9 @@ export class Skyline {
         );
       }
     }
-    const tenths = ring.map((value) => value * 10);
     for (let x = xMin; x <= xMax; x += SKY_CELL_M) {
       for (let z = zMin; z <= zMax; z += SKY_CELL_M) {
-        if (insideRing(x, z, tenths)) this.raise(x, z, top);
-      }
-    }
-  }
-
-  addStand(matrix: Matrix4) {
-    const at = new Vector3();
-    for (let x = -STAND_LENGTH / 2; x <= STAND_LENGTH / 2; x += 4) {
-      for (let z = 1; z >= -STAND_DEPTH; z -= 4) {
-        at.set(x, STAND_HEIGHT + 1, z).applyMatrix4(matrix);
-        this.raise(at.x, at.z, at.y);
+        if (insideRing(x, z, ring)) this.raise(x, z, top);
       }
     }
   }
@@ -1094,7 +790,7 @@ export function clearTrees(trees: Float32Array, shots: readonly TvShot[]): Float
  * from beyond the crest, the road itself hides the car.
  */
 export function planShots(
-  road: Road, field: RoadField, skyline: Skyline, gap: number, pole: LapPlayer, masts: readonly Placement[],
+  road: Road, field: RoadField, skyline: Skyline, pole: LapPlayer, masts: readonly Placement[], tunnels: readonly { from: number; to: number }[],
 ): TvShot[] {
   const bin = 12;
   const bins = Math.floor(road.length / bin);
@@ -1109,6 +805,7 @@ export function planShots(
     const i = road.indexAt(s);
     for (const side of [-1, 1] as const) {
       const half = side === 1 ? road.halfRight[i] : road.halfLeft[i];
+      const gap = road.wallAt(s, side);
       // In front of the fence, looking over the barrier.
       const lat = side * (half + gap - 0.15);
       if (road.curvature[i] * lat > 0.8) continue;
@@ -1118,7 +815,9 @@ export function planShots(
       // Nor hard up against a lamp post.
       if (masts.some(({ matrix: { elements } }) => Math.hypot(elements[12] - x, elements[14] - z) < 20)) continue;
       for (const height of [1.9, 5.2, 10]) {
-        const y = road.center[i * 3 + 1] + height;
+        const y = road.center[i * 3 + 1] + road.rise(i, lat) + height;
+        // Under a tunnel's ceiling, or not in it at all.
+        if (height > 3 && tunnels.some(({ from, to }) => s > from - 30 && s < to + 30)) continue;
         if (skyline.topAt(x, z) > y - 0.5) continue;
         spots.push({ x, y, z, bin: Math.floor(s / bin) });
       }

@@ -106,14 +106,6 @@ export function dragAt(spec: CarSpec, v: number): number {
   return dragCoefficient(spec) * v * v + 0.15;
 }
 
-/** Barrier distance beyond the road edge. Street circuits have no run-off. */
-export const STREET_CIRCUITS = new Set([
-  "monaco", "baku", "marina_bay", "vegas", "miami", "madring", "villeneuve", "albert_park",
-]);
-export function wallGap(circuitId: string): number {
-  return STREET_CIRCUITS.has(circuitId) ? 2.6 : 11;
-}
-
 /* ------------------------------------------------------------------ */
 /* The ideal lap                                                       */
 /* ------------------------------------------------------------------ */
@@ -359,8 +351,6 @@ export interface DriveWorld {
   road: Road;
   spec: CarSpec;
   ratios: Record<string, number>;
-  /** Metres from the road edge to the barrier. */
-  gap: number;
 }
 
 const UPSHIFT_RPM = 11_500;
@@ -402,7 +392,8 @@ export function step(car: DriveState, input: DriveInput, world: DriveWorld, dt: 
   a -= 1.6 * used * used; // tyre scrub
   if (demand > 1) a -= 9 * (demand - 1) * 4;
   a -= GRAVITY * road.tangent[car.index * 3 + 1];
-  if (car.onGrass) a -= 4 + 0.16 * v;
+  // The further off, the softer it gets: nobody saves time by going straight on.
+  if (car.onGrass) a -= 4 + 0.16 * v * (1 + 1.3 * Math.min(1, Math.max(0, (beyond - 2.5) / 6)));
   car.speed = Math.max(0, v + a * dt);
 
   car.heading += bend * car.speed * dt;
@@ -415,8 +406,7 @@ export function step(car: DriveState, input: DriveInput, world: DriveWorld, dt: 
   // Barriers. The car slides along them; it loses what it was carrying into
   // the wall and is turned to face down the road.
   const side = at.lat > 0 ? 1 : -1;
-  const limit =
-    (side > 0 ? road.halfRight[at.index] : road.halfLeft[at.index]) + world.gap - 0.95;
+  const limit = road.edgeAt(at.s, side) + road.wallAt(at.s, side) - 0.95;
   car.impact = 0;
   if (Math.abs(at.lat) > limit) {
     const tx = road.tangent[at.index * 3];
@@ -444,7 +434,7 @@ export function step(car: DriveState, input: DriveInput, world: DriveWorld, dt: 
   car.y =
     road.center[at.index * 3 + 1] +
     road.tangent[at.index * 3 + 1] * (at.s - at.index * road.spacing) +
-    road.right[at.index * 3 + 1] * at.lat;
+    road.rise(at.index, at.lat);
 
   autoShift(car, world.ratios);
   return car;

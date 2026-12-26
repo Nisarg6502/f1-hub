@@ -1,41 +1,77 @@
+import art from "@/lib/ghost/art.json";
+import { groundUrl, surroundingsUrl, type GhostSurroundings } from "@/lib/ghost/surroundings";
 import type { GhostPayload } from "@/lib/ghost/types";
-import { trackSceneryUrls, type TrackSceneryPayload } from "@/lib/track-scenery";
 
-/**
- * Circuits whose buildings were mapped for this page. The 3D viewer has its own
- * set, and adding to that would change how those circuits look there.
- */
-const MAPPED_HERE = new Set([
-  "baku", "losail", "madring", "marina_bay", "miami", "suzuka", "vegas", "yas_marina",
-]);
+/** A circuit's surroundings, and pictures of what its ground is made of. */
+export interface GhostWorld {
+  map: GhostSurroundings;
+  land: [ImageBitmap, ImageBitmap];
+}
 
-const sceneryUrls = (id: string) => (MAPPED_HERE.has(id) ? [`/ghost/scenery/${id}.json`] : trackSceneryUrls(id));
+/** The photographs every circuit is papered with. */
+export interface GhostArt {
+  skins: { colour: ImageBitmap[]; slope: ImageBitmap[] };
+  fronts: { colour: ImageBitmap[]; slope: ImageBitmap[] };
+  trees: { colour: ImageBitmap; slope: ImageBitmap };
+}
 
 const METRES_PER_DEGREE = 111_320;
 
+/** The numbers in the picture, not the picture as this screen would show it. */
+async function picture(url: string, side?: number): Promise<ImageBitmap> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  const blob = await response.blob();
+  const plain: ImageBitmapOptions = { colorSpaceConversion: "none", premultiplyAlpha: "none" };
+  return createImageBitmap(blob, side ? { ...plain, resizeWidth: side, resizeHeight: side, resizeQuality: "high" } : plain);
+}
+
 /**
- * Mapped buildings, woods and trees around a circuit, or null.
- *
- * Optional by design: a circuit without them still has a road, barriers, crowds
- * and trees, so nothing here is allowed to fail the page.
+ * Null if any of it is missing. A circuit without its surroundings still has a
+ * road, barriers, crowds and trees, so nothing here is allowed to fail the page.
  */
-export async function loadGhostScenery(payload: GhostPayload): Promise<TrackSceneryPayload | null> {
-  const { origin } = payload.track;
+export async function loadGhostWorld(payload: GhostPayload): Promise<GhostWorld | null> {
+  const { circuitId, track: { origin } } = payload;
   if (!origin) return null;
-  for (const url of sceneryUrls(payload.circuitId)) {
-    try {
-      const response = await fetch(url);
-      if (!response.ok) continue;
-      const scenery = (await response.json()) as TrackSceneryPayload;
-      // Both are metres about an origin. If a circuit's payload was ever rebuilt
-      // around a different one, buildings would land on the track.
-      const north = Math.abs(scenery.origin.lat - origin.lat) * METRES_PER_DEGREE;
-      const east =
-        Math.abs(scenery.origin.lon - origin.lon) * METRES_PER_DEGREE * Math.cos((origin.lat * Math.PI) / 180);
-      if (Math.hypot(north, east) < 1) return scenery;
-    } catch {
-      // Offline, or not JSON. Try the next place, then do without.
-    }
+  try {
+    const [map, a, b] = await Promise.all([
+      fetch(surroundingsUrl(circuitId)).then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json() as Promise<GhostSurroundings>;
+      }),
+      picture(groundUrl(circuitId, "a")),
+      picture(groundUrl(circuitId, "b")),
+    ]);
+    // Both are metres about an origin. If one was ever rebuilt around a
+    // different one, buildings would land on the track.
+    const north = Math.abs(map.origin.lat - origin.lat) * METRES_PER_DEGREE;
+    const east = Math.abs(map.origin.lon - origin.lon) * METRES_PER_DEGREE * Math.cos((origin.lat * Math.PI) / 180);
+    return Math.hypot(north, east) < 1 ? { map, land: [a, b] } : null;
+  } catch {
+    return null;
   }
-  return null;
+}
+
+/** Every photograph, `side` pixels square whatever size it was sent at. */
+async function fetchArt(side: number): Promise<GhostArt> {
+  const all = (name: string, count: number, size: number) => {
+    const part = (which: "c" | "n") =>
+      Promise.all(Array.from({ length: count }, (_, i) => picture(`/ghost/art/${name}-${i}-${which}.webp`, size)));
+    return Promise.all([part("c"), part("n")]).then(([colour, slope]) => ({ colour, slope }));
+  };
+  const [skins, fronts, treeColour, treeSlope] = await Promise.all([
+    all("skin", art.skins.length, side),
+    all("front", art.fronts.length, side / 2),
+    picture("/ghost/art/trees-c.webp", side * 2),
+    picture("/ghost/art/trees-n.webp", side),
+  ]);
+  return { skins, fronts, trees: { colour: treeColour, slope: treeSlope } };
+}
+
+let kept: { side: number; art: Promise<GhostArt | null> } | null = null;
+
+/** Fetched once a visit, however many circuits are looked at. */
+export function loadGhostArt(side: number): Promise<GhostArt | null> {
+  if (kept?.side !== side) kept = { side, art: fetchArt(side).catch(() => { kept = null; return null; }) };
+  return kept.art;
 }

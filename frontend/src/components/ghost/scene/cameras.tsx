@@ -5,7 +5,6 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { PerspectiveCamera, Vector3 } from "three";
 
 import { cutAt, editLap, keyAt, passing, RECIPES, type Cut } from "@/lib/ghost/cinema";
-import { wallGap } from "@/lib/ghost/physics";
 import { emptyPose } from "@/lib/ghost/road";
 import { RUN_IN, type CameraId, type GhostRuntime } from "../runtime";
 import type { TvShot } from "./build";
@@ -28,7 +27,6 @@ function stationAt(shots: readonly TvShot[], s: number): number {
 function editFor(runtime: GhostRuntime, shots: readonly TvShot[]): Cut[] {
   const { road, hero } = runtime;
   const { player } = hero;
-  const gap = wallGap(runtime.payload.circuitId);
   const rivals = runtime.onTrack().filter((actor) => actor !== hero);
   const wrap = (s: number) => ((s % road.length) + road.length) % road.length;
   return editLap(-RUN_IN, runtime.end, player.seconds, (t) => {
@@ -45,8 +43,8 @@ function editFor(runtime: GhostRuntime, shots: readonly TvShot[]): Cut[] {
     return {
       speed: player.speedAt(t),
       bend: road.curvatureAt(s),
-      left: road.edgeAt(s, -1) + gap + lat,
-      right: road.edgeAt(s, 1) + gap - lat,
+      left: road.edgeAt(s, -1) + road.wallAt(s, -1) + lat,
+      right: road.edgeAt(s, 1) + road.wallAt(s, 1) - lat,
       behind, ahead,
       station: steady ? station : -1,
     };
@@ -179,11 +177,13 @@ export default function CameraRig({
     r.up.set(0, 1, 0);
     if (choice === "cinema" && clip && recipe) {
       const key = keyAt(clip, runtime.clock);
-      const gap = wallGap(runtime.payload.circuitId) - 0.55;
       const { place } = film.current;
       /** Somewhere on or beside the road, but never through the barrier. */
       const beside = (along: number, lat: number, up: number) => {
-        const kept = Math.max(-road.edgeAt(along, -1) - gap, Math.min(road.edgeAt(along, 1) + gap, lat));
+        const kept = Math.max(
+          0.55 - road.edgeAt(along, -1) - road.wallAt(along, -1),
+          Math.min(road.edgeAt(along, 1) + road.wallAt(along, 1) - 0.55, lat),
+        );
         road.pose(along, kept, place);
         eye.set(place.x, place.y + up, place.z);
       };

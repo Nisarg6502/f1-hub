@@ -11,13 +11,13 @@ import {
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
+  Mesh,
   MeshBasicMaterial,
   PlaneGeometry,
   SphereGeometry,
   Vector3,
   type DirectionalLight,
   type Material,
-  type Mesh,
   type Object3D,
   type Scene,
   type WebGLRenderer,
@@ -25,54 +25,58 @@ import {
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { lookFor, type WeatherChoice } from "@/lib/ghost/conditions";
-import { STREET_CIRCUITS } from "@/lib/ghost/physics";
-import { emptyPose } from "@/lib/ghost/road";
-import type { TrackSceneryPayload } from "@/lib/track-scenery";
+import { emptyPose, STREET_CIRCUITS } from "@/lib/ghost/road";
 import { lightsLit, type GhostRuntime } from "../runtime";
+import type { GhostArt, GhostWorld } from "../scenery";
 import { applyLook, backdropMaterial, createAirUniforms, disposeAll, Sky } from "./air";
 import {
   buildBarriers,
-  buildCity,
+  buildCushions,
   buildFences,
   buildKerbs,
   buildSlabSides,
   buildSurface,
-  buildVerges,
   clearTrees,
-  Ground,
   clearOf,
+  fenceAlong,
+  mulberry32,
+  outlines,
+  pitSide,
   placeBoards,
   placeLights,
-  placeStands,
+  placePits,
   planShots,
   raiseBarriers,
-  FENCE_HEIGHT,
   plantTrees,
   RoadField,
   seedOf,
   Skyline,
 } from "./build";
+import { buildCountry, buildVerges, buildWater, Ground, LandMap } from "./ground";
 import {
-  cityMaterial,
   createWorldUniforms,
   crowdMaterial,
+  cushionMaterial,
   fenceMaterial,
-  groundMaterial,
   kerbMaterial,
   lampMaterial,
   plainMaterial,
-  standMaterial,
   roadMaterial,
   setPaint,
   signMaterial,
-  treeMaterial,
-  vergeMaterial,
   wallMaterial,
 } from "./materials";
 import { REFLECTED_MASK } from "./mirror";
 import { moodFor } from "./moods";
-import { MAST_HEAD, mastGeometry, pitGeometry, standGeometry } from "./props";
-import { crowdTexture, distanceTexture, gantryTexture, gritTexture, hoardingTexture, TREE, treeTexture } from "./textures";
+import { buildBridges, buildRails, buildTunnels, buildWheels, tunnelsOf } from "./overhead";
+import { MAST_HEAD, mastGeometry, pitGeometry } from "./props";
+import { createSkins, sheetOf } from "./skins";
+import { buildStands, footprint, mappedStands, raiseStands } from "./stands";
+import { bitMaterial, roofMaterial, sphereMaterial, standMaterial, townMaterial } from "./structures";
+import { bankMaterial, countryMaterial, groundMaterial, landUniforms, vergeMaterial, waterMaterial } from "./surfaces";
+import { crowdTexture, distanceTexture, gantryTexture, gritTexture, hoardingTexture } from "./textures";
+import { buildTown } from "./town";
+import { cardFor, STATURE, treeMaterials } from "./trees";
 
 export type Quality = "high" | "low";
 
@@ -93,20 +97,26 @@ function placed<T extends Object3D>(object: T, how: { cast?: boolean; catch?: bo
   return object;
 }
 
+/** Colours grandstand seats come in, two or three to a circuit. */
+const SEATS = [["#1f3f8f", "#c9ccd2"], ["#b32026", "#c9ccd2"], ["#2a5fa8", "#d2a12b"], ["#4b5058", "#a2a7ad"], ["#0f6b63", "#d0d3d4"]] as const;
+
 /** Everything that does not move, built once per circuit. */
-function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, scenery: TrackSceneryPayload | null, quality: Quality) {
-  const { road, ideal, gap, payload } = runtime;
+function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld | null, art: GhostArt | null, quality: Quality) {
+  const { road, ideal, payload } = runtime;
   const id = payload.circuitId;
   const street = STREET_CIRCUITS.has(id);
   const mood = moodFor(id);
   const seed = seedOf(id);
+  const random = mulberry32(seed);
   const high = quality === "high";
   // Only a track that was lit for qualifying has lights to switch on.
   const floodlit = runtime.conditions.sun.elevation < 2;
+  const map = around?.map ?? null;
 
   const air = createAirUniforms();
   air.uLampCount.value = !floodlit ? 0 : high ? 10 : 5;
-  const uniforms = createWorldUniforms(air, road.length, runtime.pole.color, new Matrix4());
+  const skins = createSkins(gl, art);
+  const uniforms = createWorldUniforms(air, skins, road.length, runtime.pole.color, new Matrix4());
   uniforms.uBrakeRate.value = 30 * Math.sqrt(runtime.spec.grip);
   const sky = new Sky(gl, air, seed, high ? 4096 : 2048);
 
@@ -117,74 +127,143 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, scenery: TrackScen
       "#ff7a2f",
     ),
     people: crowdTexture(),
-    trees: treeTexture(high ? 1024 : 384),
     gantry: gantryTexture(payload.raceName, "#ff7a2f"),
     distance: distanceTexture(),
   };
   uniforms.uGrit.value = textures.grit;
+  const pictures = {
+    landA: around && sheetOf(gl, around.land[0], false),
+    landB: around && sheetOf(gl, around.land[1], false),
+    trees: art && sheetOf(gl, art.trees.colour, true),
+    leaves: art && sheetOf(gl, art.trees.slope, false),
+  };
+  const land = landUniforms(mood.land, map, pictures.landA, pictures.landB);
 
   const field = new RoadField(road);
-  const ground = new Ground(road, field, payload.track, gap);
+  const ground = new Ground(road, field, map);
+  const what = around && new LandMap(around);
+  const tunnels = tunnelsOf(map);
 
-  const surface = buildSurface(road, ideal, runtime.pole.player);
+  const town = map && buildTown(map, ground, { southern: mood.southern, downtown: mood.downtown });
+  const sphere = map?.marks.find((mark) => mark.kind === "sphere") ?? null;
+  const houses = outlines(town?.blocks.map((block) => block.ring) ?? []);
+  const pole = runtime.pole.player;
+
+  const known = map ? mappedStands(map, field) : [];
+  const stands = known.length >= 3 && !street ? known
+    : [...known, ...raiseStands(road, field, pole, pitSide(road), what, houses).filter(({ front: [, , p] }) =>
+      !p || known.every(({ front }) => front.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 45)))];
+  const prints = stands.map(footprint);
+  const seated = outlines(prints);
+  const taken = (x: number, z: number) => houses(x, z) || seated(x, z);
+  const hasPits = town?.blocks.some(({ style, ring }) => style === "pit" && field.near(ring[0], ring[1]).beyond < 60);
+  const pits = hasPits ? [] : placePits(road, field, ground, taken);
+
+  const surface = buildSurface(road, ideal, pole);
   const kerbs = buildKerbs(road);
-  const verges = buildVerges(road, field, gap);
-  const wallHeight = street ? 1.05 : 0.95;
-  const walls = buildBarriers(road, field, gap, wallHeight);
+  const verges = buildVerges(road);
+  const { faces: walls, tops } = buildBarriers(road, field);
+  const cushions = buildCushions(road, field, pole);
   const slab = buildSlabSides(road);
+  const fenced = fenceAlong(road, field, street ? null : stands);
+  const fences = buildFences(road, field, fenced);
+  const masts = floodlit ? placeLights(road, field, ground) : [];
 
-  const masts = floodlit ? placeLights(road, field, ground, gap) : [];
-  const stands = placeStands(road, field, ground, gap, runtime.pole.player);
-  const fences = buildFences(road, field, gap, wallHeight, street ? null : stands.filter((stand) => !stand.pits));
-  const city = buildCity(
-    road, field, ground, gap, scenery,
-    street ? { seed, tall: id === "vegas" || id === "marina_bay" ? 90 : 34 } : null,
-  );
-  const planted = plantTrees(road, field, ground, gap, scenery, {
-    limit: Math.round((high ? 6500 : 1500) * Math.max(0.55, mood.wooded)),
+  const planted = plantTrees(road, field, ground, what, map?.trees_dm ?? [], taken, {
+    limit: Math.round((high ? 7000 : 1600) * Math.max(0.6, mood.wooded)),
     density: street ? Math.min(0.3, mood.wooded) : mood.wooded,
     seed,
   });
 
   // What a trackside camera could have in its way.
   const skyline = new Skyline(ground);
-  city?.blocks.forEach((block) => skyline.addRing(block.ring, block.top));
-  stands.forEach((stand) => skyline.addStand(stand.matrix));
+  town?.blocks.forEach((block) => skyline.addRing(block.ring, block.top));
+  stands.forEach((stand, i) => skyline.addRing(prints[i], ground.heightAt(stand.front[0].x, stand.front[0].z) + stand.height + 1.5));
+  pits.forEach(({ matrix: { elements: at } }) => skyline.addDisc(at[12], at[14], 16, at[13] + 14));
   for (let i = 0; i < planted.length; i += 5) {
     skyline.addDisc(planted[i], planted[i + 2], planted[i + 3] * 1.2, planted[i + 1] + planted[i + 4]);
   }
-  raiseBarriers(skyline, road, field, gap, wallHeight + (street ? FENCE_HEIGHT : 0));
-  const shots = planShots(road, field, skyline, gap, runtime.pole.player, masts);
+  raiseBarriers(skyline, road, field, fenced);
+  const shots = planShots(road, field, skyline, pole, masts, tunnels);
   const trees = clearTrees(planted, shots);
-  const boards = clearOf(placeBoards(road, field, gap, runtime.pole.player), shots, 30);
+  const boards = clearOf(placeBoards(road, field, pole), shots, 30);
 
-  const wood = treeMaterial(uniforms, textures.trees);
+  const water = map && buildWater(map, ground);
+  const country = map && buildCountry(map, ground);
+  const crowd = buildStands(stands, ground, random);
+  const bridges = map && buildBridges(map, road, ground);
+  const rails = map && high && buildRails(map, ground);
+  const wheels = map && buildWheels(map, ground);
+  const covered = buildTunnels(tunnels, road);
+
+  const wood = pictures.trees && pictures.leaves ? treeMaterials(uniforms, pictures.trees, pictures.leaves) : null;
+  const seats = SEATS[seed % SEATS.length];
   const materials = {
     dome: backdropMaterial(sky, uniforms.uMap),
-    ground: groundMaterial(uniforms, mood.land, ground.high - ground.low, mood.wooded),
+    ground: groundMaterial(uniforms, land, ground.high - ground.low),
     road: roadMaterial(uniforms),
     kerb: kerbMaterial(uniforms, mood.kerbs),
-    verge: vergeMaterial(uniforms, mood.land, street),
+    verge: vergeMaterial(uniforms, land, { street, paint: mood.paint }),
     wall: wallMaterial(uniforms, textures.boards, street),
+    coping: plainMaterial(uniforms, "#a19d94", 0.9),
+    cushion: cushionMaterial(uniforms),
     fence: fenceMaterial(uniforms),
-    slab: plainMaterial(uniforms, "#6a6762", 0.92),
-    steel: plainMaterial(uniforms, "#5c6167", 0.5, 0.5),
-    stand: standMaterial(uniforms),
-    white: plainMaterial(uniforms, "#c9c9c6", 0.55),
+    slab: plainMaterial(uniforms, "#8d8a83", 0.92),
+    steel: plainMaterial(uniforms, "#767c82", 0.45, 0.6),
+    stand: standMaterial(uniforms, seats),
+    white: plainMaterial(uniforms, "#d5d5d2", 0.5),
     glass: plainMaterial(uniforms, "#0d1114", 0.06, 0.4),
-    roof: plainMaterial(uniforms, "#5d5a55", 0.95),
     lamp: lampMaterial(uniforms, 95, "uLampsOn"),
     standLight: lampMaterial(uniforms, 16, "uLit"),
     crowd: crowdMaterial(uniforms, textures.people),
-    city: cityMaterial(uniforms, sky.backdrop.texture),
+    town: townMaterial(uniforms, sky.backdrop.texture, mood.southern),
+    roof: roofMaterial(uniforms),
+    bit: bitMaterial(uniforms, textures.boards, false),
+    tunnel: bitMaterial(uniforms, textures.boards, true),
+    water: waterMaterial(uniforms, mood.water),
+    bank: bankMaterial(uniforms, !street, land),
+    country: countryMaterial(uniforms, land, mood),
     board: signMaterial(uniforms, textures.distance, 0.25),
     gantrySign: signMaterial(uniforms, textures.gantry, 0.9),
-    tree: wood.material,
-    treeShadow: wood.shadow,
+    ...(sphere ? { sphere: sphereMaterial(uniforms) } : {}),
+    ...(wood ? { tree: wood.material, treeShadow: wood.shadow } : {}),
   };
   if (high) {
-    materials.tree.alphaToCoverage = true;
+    if (wood) wood.material.alphaToCoverage = true;
     materials.crowd.alphaToCoverage = true;
+    materials.bit.alphaToCoverage = true;
+  }
+
+  /** Things that stand still and are drawn whole. */
+  const still: Mesh[] = [];
+  const add = (geometry: BufferGeometry | null | undefined, material: Material, how: Parameters<typeof placed>[1]) => {
+    if (!geometry || !geometry.getAttribute("position").count) return;
+    const mesh = new Mesh(geometry, material);
+    mesh.matrixAutoUpdate = false;
+    still.push(placed(mesh, how));
+  };
+  const day = !floodlit;
+  add(town?.walls, materials.town, { cast: day && high, catch: true, mirror: true });
+  add(town?.roofs, materials.roof, { cast: day && high, catch: true });
+  add(crowd.frame, materials.stand, { cast: true, catch: true, mirror: true });
+  add(crowd.people, materials.crowd, { catch: true, mirror: true });
+  add(crowd.lights, materials.standLight, { mirror: true });
+  add(water?.surface, materials.water, { catch: true });
+  add(water?.banks, materials.bank, { catch: true });
+  add(country, materials.country, {});
+  if (bridges && !bridges.empty) add(bridges.build(), materials.bit, { cast: true, catch: true, mirror: true });
+  if (rails && !rails.empty) add(rails.build(), materials.bit, { catch: true });
+  if (wheels && !wheels.frame.empty) {
+    add(wheels.frame.build(), materials.bit, { catch: false, mirror: true });
+    add(wheels.lamps.build(), materials.bit, { mirror: true });
+  }
+  if (!covered.shell.empty) {
+    add(covered.shell.build(), materials.tunnel, { cast: true, catch: true, mirror: true });
+    add(covered.lamps.build(), materials.tunnel, { mirror: true });
+  }
+  if (sphere && materials.sphere) {
+    const x = sphere.p[0] / 10, z = -sphere.p[1] / 10, radius = Math.max(40, sphere.size / 2);
+    add(new SphereGeometry(radius, 72, 48).translate(x, ground.heightAt(x, z) + sphere.h - radius, z), materials.sphere, { mirror: true });
   }
 
   const meshes: InstancedMesh[] = [];
@@ -196,21 +275,9 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, scenery: TrackScen
       placed(instanced(mast.lamps, materials.lamp, at), { mirror: true }),
     );
   }
-
-  const seated = stands.filter((stand) => !stand.pits);
-  if (seated.length) {
-    const stand = standGeometry();
-    const at = seated.map((m) => m.matrix);
-    stand.people.setAttribute("aS", new InstancedBufferAttribute(new Float32Array(seated.map((s) => s.s)), 1));
-    meshes.push(
-      placed(instanced(stand.people, materials.crowd, at), { catch: true, mirror: true }),
-      placed(instanced(stand.frame, materials.stand, at), { cast: true, catch: true, mirror: true }),
-      placed(instanced(stand.lights, materials.standLight, at), { mirror: true }),
-    );
-  }
-  const garages = stands.filter((stand) => stand.pits).map((stand) => stand.matrix);
-  if (garages.length) {
+  if (pits.length) {
     const pit = pitGeometry();
+    const garages = pits.map((stand) => stand.matrix);
     meshes.push(
       placed(instanced(pit.pale, materials.white, garages), { cast: true, catch: true, mirror: true }),
       placed(instanced(pit.base, materials.slab, garages), { catch: true }),
@@ -229,47 +296,47 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, scenery: TrackScen
     meshes.push(placed(instanced(face, materials.board, at), { cast: true, catch: true, mirror: true }));
   });
 
-  const treeCount = trees.length / 5;
-  const card = new PlaneGeometry(1, 1).translate(0, 0.5, 0);
-  const kinds: number[] = [];
-  const matrices: Matrix4[] = [];
-  const grow = (kind: number, tone: number, x: number, y: number, z: number, wide: number, tall: number) => {
-    kinds.push(kind, tone);
-    matrices.push(new Matrix4().makeScale(wide, tall, wide).setPosition(x, y, z));
-  };
-  for (let i = 0; i < treeCount; i += 1) {
-    const [x, y, z, , h] = trees.subarray(i * 5, i * 5 + 5);
-    const roll = (i * 0.61803) % 1;
-    const tone = (i * 0.7548) % 1;
-    const kind = mood.trees[Math.floor(roll * mood.trees.length)];
-    const tall = h * (kind === TREE.spruce ? 1.5 : kind === TREE.palm ? 0.95 : 1.2);
-    grow(kind, tone, x, y, z, tall * (0.9 + 0.3 * ((i * 0.5698) % 1)), tall);
-    // Woods have an edge to them, not a row of bare trunks.
-    if (kind === TREE.palm || tone > 0.62) continue;
-    const turn = tone * 40;
-    const bx = x + Math.cos(turn) * 3.2, bz = z + Math.sin(turn) * 3.2;
-    grow(TREE.bush, roll, bx, ground.heightAt(bx, bz) - 0.3, bz, 5 + 4 * tone, 2 + 2.6 * roll);
+  if (wood) {
+    const kinds: number[] = [];
+    const matrices: Matrix4[] = [];
+    for (let i = 0; i < trees.length / 5; i += 1) {
+      const [x, y, z, , h] = trees.subarray(i * 5, i * 5 + 5);
+      const roll = (i * 0.61803) % 1, tone = (i * 0.7548) % 1, other = (i * 0.5698) % 1;
+      const kind = mood.trees[Math.floor(roll * mood.trees.length)];
+      const card = cardFor(kind, other, h * STATURE[kind]);
+      kinds.push(card.cell, tone);
+      matrices.push(new Matrix4().makeScale(card.wide, card.tall, card.wide).setPosition(x, y, z));
+      // Woods have an edge to them, not a row of bare trunks.
+      if (kind === "palm" || tone > 0.55) continue;
+      const turn = tone * 40;
+      const bx = x + Math.cos(turn) * 3.2, bz = z + Math.sin(turn) * 3.2;
+      const bush = cardFor("bush", roll, 1.7 + 2.4 * roll);
+      kinds.push(bush.cell, other);
+      matrices.push(new Matrix4().makeScale(bush.wide, bush.tall, bush.wide).setPosition(bx, ground.heightAt(bx, bz) - 0.4, bz));
+    }
+    const card = new PlaneGeometry(1, 1).translate(0, 0.5, 0);
+    card.setAttribute("aTree", new InstancedBufferAttribute(new Float32Array(kinds), 2));
+    const forest = placed(instanced(card, wood.material, matrices), { cast: high, mirror: true });
+    forest.customDepthMaterial = wood.shadow;
+    meshes.push(forest);
   }
-  card.setAttribute("aTree", new InstancedBufferAttribute(new Float32Array(kinds), 2));
-  const forest = placed(instanced(card, materials.tree, matrices), { cast: high, mirror: true });
-  forest.customDepthMaterial = materials.treeShadow;
-  meshes.push(forest);
 
   const heads = masts.map((mast) => new Vector3(...MAST_HEAD).applyMatrix4(mast.matrix));
 
   return {
-    air, uniforms, sky, ground, shots, surface, kerbs, verges, walls, fences, slab, city, materials, meshes, textures,
-    heads, floodlit, high, haze: 0,
+    air, uniforms, sky, ground, shots, surface, kerbs, verges, walls, tops, cushions, fences, slab, materials, meshes, still, textures,
+    heads, floodlit, high, tunnels, haze: 0,
     dispose() {
-      [surface, ...kerbs, ...verges, ...walls, ...fences, ...slab, ground.geometry].forEach((geometry) => geometry.dispose());
-      city?.walls.dispose();
-      city?.roofs.dispose();
+      [surface, ...kerbs, ...verges, ...walls, ...tops, ...cushions, ...fences, ...slab, ground.geometry].forEach((geometry) => geometry.dispose());
+      still.forEach((mesh) => mesh.geometry.dispose());
       meshes.forEach((mesh) => {
         mesh.geometry.dispose();
         mesh.dispose();
       });
       Object.values(textures).forEach((texture) => texture.dispose());
+      Object.values(pictures).forEach((texture) => texture?.dispose());
       disposeAll(Object.values(materials));
+      skins.dispose();
       sky.dispose();
     },
   };
@@ -304,17 +371,19 @@ function setWeather(gl: WebGLRenderer, scene: Scene, world: WorldData, runtime: 
 
 export default function World({
   runtime,
-  scenery,
+  around,
+  art,
   quality,
   onReady,
 }: {
   runtime: GhostRuntime;
-  scenery: TrackSceneryPayload | null;
+  around: GhostWorld | null;
+  art: GhostArt | null;
   quality: Quality;
   onReady: (world: WorldData) => void;
 }) {
   const { gl, scene } = useThree();
-  const world = useMemo(() => buildWorld(gl, runtime, scenery, quality), [gl, runtime, scenery, quality]);
+  const world = useMemo(() => buildWorld(gl, runtime, around, art, quality), [gl, runtime, around, art, quality]);
   const { weather } = useSyncExternalStore(runtime.subscribe, runtime.get, runtime.get);
   const sun = useRef<DirectionalLight>(null);
 
@@ -356,7 +425,6 @@ export default function World({
   }, -1);
 
   const { materials } = world;
-  const day = !world.floodlit;
   const strips: [BufferGeometry[], Material, { cast?: boolean; mirror?: boolean; order?: number }][] = [
     [[world.ground.geometry], materials.ground, {}],
     [world.verges, materials.verge, {}],
@@ -364,14 +432,10 @@ export default function World({
     [world.slab, materials.slab, {}],
     [world.kerbs, materials.kerb, {}],
     [world.walls, materials.wall, { cast: true, mirror: true }],
+    [world.tops, materials.coping, {}],
+    [world.cushions, materials.cushion, { cast: true, mirror: true }],
     [world.fences, materials.fence, { order: 6 }],
   ];
-  if (world.city) {
-    strips.push(
-      [[world.city.walls], materials.city, { cast: day && quality === "high", mirror: true }],
-      [[world.city.roofs], materials.roof, {}],
-    );
-  }
   return (
     <>
       <mesh geometry={sky} material={materials.dome} renderOrder={-10} frustumCulled={false} layers-mask={REFLECTED_MASK} />
@@ -389,7 +453,7 @@ export default function World({
           />
         )),
       )}
-      {world.meshes.map((mesh) => (
+      {[...world.still, ...world.meshes].map((mesh) => (
         <primitive key={mesh.uuid} object={mesh} />
       ))}
       <Gantry runtime={runtime} world={world} />

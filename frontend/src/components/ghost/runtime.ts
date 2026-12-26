@@ -20,7 +20,6 @@ import {
   settleGear,
   spawn,
   step,
-  wallGap,
   type CarSpec,
   type DriveInput,
   type DriveState,
@@ -161,7 +160,6 @@ export class GhostRuntime {
   readonly road: Road;
   readonly spec: CarSpec;
   readonly ideal: IdealLap;
-  readonly gap: number;
   readonly actors: Actor[];
   readonly pole: Actor;
   /** The visitor's own car: physics when driving, a ghost when replayed. */
@@ -243,7 +241,6 @@ export class GhostRuntime {
   constructor(readonly payload: GhostPayload) {
     this.road = new Road(payload.track);
     this.zones = zonesFor(payload.wings);
-    this.gap = wallGap(payload.circuitId);
     const seen = new Set<string>();
     this.actors = payload.laps.map((lap) => {
       const base = getTeamColor(lap.team).hex;
@@ -260,7 +257,7 @@ export class GhostRuntime {
     const { spec, ideal } = calibrate(this.road, this.pole.player, top);
     this.spec = spec;
     this.ideal = ideal;
-    this.world = { road: this.road, spec, ratios: payload.gearRatios, gap: this.gap };
+    this.world = { road: this.road, spec, ratios: payload.gearRatios };
     this.state = {
       mode: "intro",
       playing: true,

@@ -7,8 +7,8 @@ import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import type { EffectComposer as Composer } from "postprocessing";
 import { Source, WebGLRenderTarget, type Camera, type DepthTexture, type Material, type Scene } from "three";
 
-import type { TrackSceneryPayload } from "@/lib/track-scenery";
 import type { GhostRuntime } from "../runtime";
+import type { GhostArt, GhostWorld } from "../scenery";
 import { grainTexture } from "./air";
 import CameraRig from "./cameras";
 import Cars from "./cars";
@@ -131,13 +131,15 @@ function Warm({ composer, onReady }: { composer: RefObject<Composer | null>; onR
 
 export default function GhostCanvas({
   runtime,
-  scenery,
+  around,
+  art,
   quality: wanted,
   reducedMotion,
   onReady,
 }: {
   runtime: GhostRuntime;
-  scenery: TrackSceneryPayload | null;
+  around: GhostWorld | null;
+  art: GhostArt | null;
   quality: Quality;
   reducedMotion: boolean;
   onReady: () => void;
@@ -205,7 +207,7 @@ export default function GhostCanvas({
       {!warm && <Hold />}
       <Clock runtime={runtime} />
       <Drawn runtime={runtime} />
-      <World runtime={runtime} scenery={scenery} quality={wanted} onReady={ready} />
+      <World runtime={runtime} around={around} art={art} quality={wanted} onReady={ready} />
       {world && (
         <>
           <Cars runtime={runtime} ids={ids} air={world.air} fine={high} />
