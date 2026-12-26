@@ -34,6 +34,14 @@ SPUN_AT = (2644, 856)
 SWATCH_AT = (2644, 880)
 TYRE_AT, TYRE_OUT, TYRE_ROUND = (2784, 880), 288, 850
 
+#: The hoop over the driver, unrolled, in the corners above the nose where the
+#: sides have nothing: half on each. Two strips of it, the outer face and the
+#: side the camera behind the driver sees.
+HOOP_LONG, HOOP_HALF, HOOP_MARGIN = 1.72, 860, 4
+HOOP_ROWS = {"out": (6, 60), "top": (74, 76)}
+#: What is written on the front of the mirrors.
+MIRROR_AT, MIRROR_SIZE = (2648, 1090), (128, 38)
+
 CROP = (24, 1, 1895, 421)  # where the car sits in the reference picture
 
 
@@ -82,7 +90,9 @@ class Livery:
             Image.new("RGB", (round(FLAP_HALF * 2 * FLAP_SCALE) * 2, round(FLAP_TALL * FLAP_SCALE) * 2), hexed(base))
             for _ in range(2)
         ]
-        self.swatches = {"plane": base, "mirror": base}
+        self.swatches = {"plane": base, "mirror": base, "nut": "#9a7326"}
+        self.hoop = {row: Image.new("RGB", (HOOP_HALF * 4, tall * 2), hexed(base)) for row, (_, tall) in HOOP_ROWS.items()}
+        self.badge: tuple[str, str, float] | None = None
         self.decals: dict[str, Decal] = {}
         self.satin = 0.0
         self.numbers: list[Image.Image] = []
@@ -287,6 +297,23 @@ class Livery:
         """Read from ahead, looking back at the car."""
         self._paste(self.top, self.level(name), *self._above(z, x), self.k, wide, colour, -90, squash)
 
+    # ---- the hoop over the driver ---------------------------------------
+
+    def hoop_paint(self, colour: str, start: float = 0.0, end: float = 1.0) -> None:
+        """From `start` to `end` metres back from the front of it, on both sides."""
+        for image in self.hoop.values():
+            k = image.width / HOOP_LONG
+            for sign in (1, -1):
+                a, b = sorted((image.width / 2 + sign * start * k, image.width / 2 + sign * end * k))
+                ImageDraw.Draw(image).rectangle((a, 0, b, image.height), fill=hexed(colour))
+
+    def hoop_logo(self, name: str, back: float, wide: float, colour: str | None = None, row: str = "out", up: float = 0.5) -> None:
+        """`back` is metres from the front. Anything not at the front goes on both sides."""
+        image = self.hoop[row]
+        k = image.width / HOOP_LONG
+        for sign in (1, -1) if back else (1,):
+            self._paste(image, self.level(name), image.width / 2 + sign * back * k, image.height * (1 - up), k, wide, colour)
+
     # ---- wings ----------------------------------------------------------
 
     def wing_shape(self, colour: str, points) -> None:
@@ -404,6 +431,19 @@ class Livery:
             out.paste(art, (x + 2, y + 2))
         for i, colour in enumerate(self.swatches.values()):
             out.paste(hexed(colour) + (255,), (SWATCH_AT[0], SWATCH_AT[1] + i * 64, SWATCH_AT[0] + 128, SWATCH_AT[1] + i * 64 + 64))
+        for row, (y, tall) in HOOP_ROWS.items():
+            strip = self.hoop[row].resize((HOOP_HALF * 2, tall), Image.LANCZOS)
+            # Run the ends on a little, so the edge does not pick up what is next to it.
+            for half, x in ((0, HOOP_MARGIN), (1, LONG - HOOP_HALF - HOOP_MARGIN)):
+                piece = strip.crop((half * HOOP_HALF, 0, (half + 1) * HOOP_HALF, tall))
+                spot = half * TALL + y
+                out.paste(piece.resize((HOOP_HALF + 2 * HOOP_MARGIN, tall + 6)), (x - HOOP_MARGIN, spot - 3))
+                out.paste(piece, (x, spot))
+        plaque = Image.new("RGB", tuple(v * 4 for v in MIRROR_SIZE), hexed(self.swatches["mirror"]))
+        if self.badge:
+            name, colour, wide = self.badge
+            self._paste(plaque, self.level(name), plaque.width / 2, plaque.height / 2, plaque.width, wide, colour)
+        out.paste(plaque.resize(MIRROR_SIZE, Image.LANCZOS), MIRROR_AT)
         wall = tyre.resize((TYRE_OUT, TYRE_ROUND), Image.LANCZOS)
         out.paste(wall, TYRE_AT)
         smear = np.asarray(wall, dtype=np.float32).mean(0, keepdims=True)

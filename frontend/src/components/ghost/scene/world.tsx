@@ -382,8 +382,9 @@ function setWeather(gl: WebGLRenderer, scene: Scene, world: WorldData, runtime: 
   uniforms.uSheen.value = look.wet ? 0 : world.floodlit ? 0.42 : 0;
   scene.environment = world.sky.paint();
   gl.toneMappingExposure = look.exposure;
-  // A camera set for the sunlight lets the shadows go.
-  scene.environmentIntensity = 1 - 0.12 * look.day * (1 - look.wet);
+  // On a clear day about a fifth of the light comes from the sky, not the sun:
+  // what is in shadow is blue and dim, never black.
+  scene.environmentIntensity = 1 + 0.45 * look.day * (1 - look.wet);
   if (light) {
     light.color.setRGB(...look.sunLight);
     // Cloud lights from all round, so nothing throws an edge.

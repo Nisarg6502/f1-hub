@@ -5,7 +5,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { PerformanceMonitor } from "@react-three/drei";
 import { EffectComposer } from "@react-three/postprocessing";
 import type { EffectComposer as Composer } from "postprocessing";
-import { Source, WebGLRenderTarget, type Camera, type DepthTexture, type Material, type Scene } from "three";
+import { Source, WebGLRenderTarget, type Camera, type DepthTexture, type Group, type Material, type Scene } from "three";
 
 import type { GhostRuntime } from "../runtime";
 import type { GhostArt, GhostWorld } from "../scenery";
@@ -16,6 +16,7 @@ import Cars from "./cars";
 import { Film, Shutter } from "./film";
 import { Mirror } from "./mirror";
 import { Mist, useWakes, Wakes } from "./mist";
+import { Probe } from "./probe";
 import { Droplets, Rain, Sparks } from "./weather";
 import World, { type Quality, type WorldData } from "./world";
 
@@ -165,6 +166,7 @@ export default function GhostCanvas({
   const state = useSyncExternalStore(runtime.subscribe, runtime.get, runtime.get);
   const ids = Array.from(new Set([state.hero, ...state.visible]));
   const composer = useRef<Composer>(null);
+  const movers = useRef<Group>(null);
   const wakes = useWakes();
   const grain = useMemo(() => grainTexture(128), []);
   useEffect(() => () => grain.dispose(), [grain]);
@@ -219,8 +221,11 @@ export default function GhostCanvas({
       <World runtime={runtime} around={around} art={art} quality={wanted} onReady={ready} />
       {world && (
         <>
-          <Cars runtime={runtime} ids={ids} air={world.air} fine={high} tunnels={world.tunnels} />
-          <Sparks runtime={runtime} air={world.air} />
+          <group ref={movers}>
+            <Cars runtime={runtime} ids={ids} air={world.air} fine={high} tunnels={world.tunnels} />
+            <Sparks runtime={runtime} air={world.air} />
+          </group>
+          <Probe runtime={runtime} uniforms={world.uniforms} air={world.air} movers={movers} on={warm && high && strain < 3} />
           <CameraRig runtime={runtime} shots={world.shots} reducedMotion={reducedMotion} />
           <Wakes runtime={runtime} air={world.air} wakes={wakes} most={high ? (strain < 2 ? 4 : 3) : 2} />
           <Droplets air={world.air} wakes={wakes} each={high ? 1500 : 420} />

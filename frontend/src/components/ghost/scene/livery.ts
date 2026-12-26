@@ -40,6 +40,13 @@ const RIM_AT = 2644;
 const RIM_SIZE = 426;
 const SPUN_AT = 856;
 const SWATCH_AT = 880;
+/** The hoop over the driver, unrolled: half above each side's nose, in two strips. */
+const HOOP_HALF = 860;
+const HOOP_MARGIN = 4;
+const HOOP_ROWS = [[6, 60], [74, 76]] as const;
+const HOOP_LONG = 1.72;
+const MIRROR_AT = [2648, 1090] as const;
+const MIRROR_SIZE = [128, 38] as const;
 const TYRE_AT = [2784, 880] as const;
 const TYRE_OUT = 288;
 const TYRE_ROUND = 850;
@@ -86,7 +93,30 @@ export const LIVERY_LOOKUP = /* glsl */ `
     vec2 k = vec2(way, -1.0) * ${f(FLAP_SCALE)};
     return sheet(px, gAcross.xy * k, gDown.xy * k).rgb;
   }
-  /** A plain colour: 0 is the rear wing's main plane, 1 the mirrors. */
+  /** The front wing's upper flap: how far out it is, and how far back along the blade. */
+  vec3 liveryBlade(vec2 at, vec2 dx, vec2 dy) {
+    vec2 k = vec2(0.875, 0.155) * ${f(WING_SCALE)};
+    vec2 px = vec2(clamp(at.x, -0.99, 0.99) * 0.875 + ${f(WING_HALF)}, ${f(FRONT)} - 2.40 + clamp(at.y, 0.02, 0.98) * 0.155) * ${f(WING_SCALE)};
+    return sheet(px + vec2(0.0, ${f(LOW_AT)}), dx * k, dy * k).rgb;
+  }
+  /** The hoop over the driver. \`at\` is its own unrolling: see halo() in car-model.ts. */
+  vec3 liveryHoop(vec2 at, vec2 dx, vec2 dy) {
+    bool top = at.y > 1.0005;
+    // The outside is read from outside, where the car's front is to the left on its left.
+    float along = top ? at.x : 1.0 - at.x;
+    float up = top ? 2.0 - at.y : at.y;
+    vec2 row = top ? vec2(${f(HOOP_ROWS[1][0])}, ${f(HOOP_ROWS[1][1])}) : vec2(${f(HOOP_ROWS[0][0])}, ${f(HOOP_ROWS[0][1])});
+    float half_ = step(0.5, along);
+    vec2 px = vec2(clamp(along * 2.0 - half_, 0.001, 0.999) * ${f(HOOP_HALF)} + mix(${f(HOOP_MARGIN)}, ${f(LONG - HOOP_HALF - HOOP_MARGIN)}, half_),
+      row.x + half_ * ${f(TALL)} + (1.0 - clamp(up, 0.02, 0.98)) * row.y);
+    vec2 k = vec2(${f(HOOP_HALF * 2)}, row.y);
+    return sheet(px, dx * k, dy * k).rgb;
+  }
+  vec3 liveryMirror(vec2 at, vec2 dx, vec2 dy) {
+    const vec2 k = vec2(${f(MIRROR_SIZE[0])}, ${f(MIRROR_SIZE[1])});
+    return sheet(vec2(${f(MIRROR_AT[0])}, ${f(MIRROR_AT[1])}) + vec2(at.x, 1.0 - at.y) * (k - 2.0) + 1.0, dx * k, dy * k).rgb;
+  }
+  /** A plain colour: 0 is the rear wing's main plane, 1 the mirrors, 2 the wheel nuts. */
   vec3 liverySwatch(float which) {
     return sheet(vec2(${f(RIM_AT + 64)}, ${f(SWATCH_AT + 32)} + which * 64.0), vec2(0.0), vec2(0.0)).rgb;
   }
@@ -228,6 +258,34 @@ export function houseSheet({ paint, accent, ink, number, code }: House, size: nu
   ctx.clip();
   blocks((z) => BLOCKS_AT + (FRONT - z) * BLOCKS_SCALE, (up) => LOW_AT + (ROOF - up) * BLOCKS_SCALE, false);
   ctx.restore();
+
+  // The hoop over the driver: names on the outside, and on the side the camera behind them sees.
+  const hoop = document.createElement("canvas");
+  HOOP_ROWS.forEach(([at, tall], row) => {
+    hoop.width = HOOP_HALF * 2;
+    hoop.height = tall;
+    const strip = hoop.getContext("2d")!;
+    strip.fillStyle = DARK;
+    strip.fillRect(0, 0, hoop.width, tall);
+    strip.fillStyle = paint;
+    for (const end of [0, 1]) strip.fillRect(end * (hoop.width - 285), 0, 285, tall);
+    strip.fillStyle = "#f4f4f2";
+    strip.textAlign = "center";
+    strip.textBaseline = "middle";
+    strip.font = `900 ${Math.round(tall * 0.62)}px ${FACE}`;
+    const metre = hoop.width / HOOP_LONG;
+    for (const [word, from] of row ? [["APEX", 0]] as const : [["GHOST LAPS", -0.32], ["GHOST LAPS", 0.32], [code, 0]] as const) {
+      strip.fillText(word, hoop.width / 2 + from * metre, tall * 0.54);
+    }
+    ctx.drawImage(hoop, 0, 0, HOOP_HALF, tall, HOOP_MARGIN, at, HOOP_HALF, tall);
+    ctx.drawImage(hoop, HOOP_HALF, 0, HOOP_HALF, tall, LONG - HOOP_HALF - HOOP_MARGIN, TALL + at, HOOP_HALF, tall);
+  });
+  ctx.fillStyle = paint;
+  ctx.fillRect(RIM_AT, SWATCH_AT + 64, 128, 64);
+  ctx.fillRect(...MIRROR_AT, ...MIRROR_SIZE);
+  write("APEX", MIRROR_AT[0] + MIRROR_SIZE[0] / 2, MIRROR_AT[1] + MIRROR_SIZE[1] * 0.54, 26);
+  ctx.fillStyle = "#9a7326";
+  ctx.fillRect(RIM_AT, SWATCH_AT + 128, 128, 64);
 
   // Read from in front, looking back at the car.
   const topX = (z: number) => (FRONT - z) * SCALE;

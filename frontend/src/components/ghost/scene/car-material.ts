@@ -89,11 +89,16 @@ export function carMaterial(
       uniform float uUnder;
       uniform float uAlong;
       uniform vec3 uAcross;
+      uniform samplerCube uProbe;
+      uniform float uProbeOn;
+      /** What the car sees that way. The blurrier the surface, the smaller the copy. */
+      vec3 gSeen(vec3 way, float rough) { return min(textureLod(uProbe, way, rough * 6.0).rgb, vec3(7.0)); }
       ${LIVERY_LOOKUP}
       float gRough;
       float gMetal;
       float gCoat;
       float gCoatRough;
+      float gGlint;
 
       /** 1 on a line \`w\` wide, softened to a pixel. */
       float seam(float d, float w) {
@@ -128,12 +133,11 @@ export function carMaterial(
       vec3 gLivery(vec3 p, vec3 n, float ax, bool trim) {
         vec3 col;
         if (p.z > 1.95 && (p.y < 0.14 || ax > 0.2)) {
-          col = ax > 0.72 && abs(n.x) > 0.6 ? liverySide(p, n.x) : liveryWing(p);
+          col = ax > 0.6 && abs(n.x) > 0.6 ? liverySide(p, n.x) : liveryWing(p);
         } else if (p.z < -1.78 && p.y > 0.42) {
           col = ax > 0.495 ? liverySide(p, abs(n.x) > 0.5 ? n.x : p.x)
             : p.z < -2.17 ? liveryFlap(p, (p.y - 0.865) / 0.15, step(0.0, n.z)) : liverySwatch(0.0);
         } else if (trim) {
-          // The halo is a thin thing: whichever way it faces, it is one colour.
           col = p.y > 0.98 ? uAccent2 : ax > 0.45 ? liverySwatch(1.0) : liverySide(p, p.x);
         } else {
           col = gFlank(p, n, ax);
@@ -146,9 +150,10 @@ export function carMaterial(
         vec3 n = normalize(vFacing + 1e-5);
         gAcross = dFdx(p);
         gDown = dFdy(p);
+        vec2 atX = dFdx(vPolar), atY = dFdy(vPolar);
         float ax = abs(p.x);
         vec3 col = vec3(0.014, 0.014, 0.015);
-        gRough = 0.5; gMetal = 0.0; gCoat = 0.22; gCoatRough = 0.2;
+        gRough = 0.5; gMetal = 0.0; gCoat = 0.22; gCoatRough = 0.2; gGlint = 0.3;
 
         if (${is(PART.carbon)} || ${is(PART.floor)}) {
           // Twill: only there when you are close enough to see it.
@@ -158,7 +163,19 @@ export function carMaterial(
           col *= 1.0 + (twill - 0.5) * 0.9 * fade;
         } else if (${is(PART.paint)} || ${is(PART.accent)}) {
           col = gLivery(p, n, ax, ${is(PART.accent)});
+          gGlint = 1.0;
           gRough = mix(0.36, 0.42, uSatin); gMetal = mix(0.12, 0.22, uSatin); gCoat = mix(1.0, 0.5, uSatin); gCoatRough = mix(0.035, 0.24, uSatin);
+        } else if (${is(PART.halo)}) {
+          col = vPolar.y > 2.0 ? vec3(0.014) : liveryHoop(vPolar, atX, atY);
+          gGlint = 0.8;
+          gRough = mix(0.36, 0.42, uSatin); gMetal = 0.1; gCoat = mix(1.0, 0.5, uSatin); gCoatRough = mix(0.05, 0.24, uSatin);
+        } else if (${is(PART.flap)}) {
+          // Paint on what faces the road ahead; bare carbon underneath.
+          if (n.y > 0.0) col = liveryBlade(vPolar, atX, atY);
+          gRough = 0.4; gCoat = 0.8; gCoatRough = 0.08;
+        } else if (${is(PART.badge)}) {
+          col = liveryMirror(vPolar, atX, atY);
+          gRough = 0.4; gCoat = 0.8; gCoatRough = 0.08;
         } else if (${is(PART.helmet)}) {
           vec3 q = p - vec3(0.0, 0.725, 0.105);
           col = uHelmet;
@@ -172,7 +189,7 @@ export function carMaterial(
         } else if (${is(PART.mirror)}) {
           col = vec3(0.86); gRough = 0.03; gMetal = 1.0; gCoat = 0.0;
         } else if (${is(PART.metal)}) {
-          col = vec3(0.34, 0.33, 0.32); gRough = 0.34; gMetal = 1.0; gCoat = 0.0;
+          col = vec3(0.34, 0.33, 0.32); gGlint = 1.0; gRough = 0.34; gMetal = 1.0; gCoat = 0.0;
         } else if (${is(PART.rubber)}) {
           // Slicks are scuffed smooth. Wets have grooves cut to throw water.
           float round = vPolar.x * 6.28318;
@@ -203,7 +220,7 @@ export function carMaterial(
           col = mix(still, liverySpun(out_ / 0.6, 0.0), uSpin);
           gRough = 0.38; gMetal = 0.25; gCoat = 0.6; gCoatRough = 0.12;
         } else if (${is(PART.nut)}) {
-          col = vBody.x > 0.0 ? vec3(0.55, 0.03, 0.03) : vec3(0.03, 0.10, 0.55); gRough = 0.3; gMetal = 0.8; gCoat = 0.0;
+          col = liverySwatch(2.0); gRough = 0.32; gMetal = 0.85; gCoat = 0.0;
         } else if (${is(PART.cloth)}) {
           col = vec3(0.035, 0.036, 0.040); gRough = 0.9; gCoat = 0.0;
         } else if (${is(PART.dark)}) {
@@ -245,8 +262,20 @@ export function carMaterial(
       } else if (${is(PART.screen)}) {
         totalEmissiveRadiance += vec3(0.10, 0.55, 0.75) * 0.35;
       }`,
+    around: /* glsl */ `
+      if (uProbeOn > 0.5) {
+        vec3 out_ = inverseTransformDirection(geometryNormal, viewMatrix);
+        vec3 back = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
+        iblIrradiance = PI * envMapIntensity * mix(gSeen(out_, 0.84), gSeen(out_, 1.0), 0.4);
+        radiance = gSeen(normalize(mix(back, out_, material.roughness * material.roughness)), material.roughness);
+        #ifdef USE_CLEARCOAT
+          clearcoatRadiance = gSeen(inverseTransformDirection(reflect(-geometryViewDir, geometryClearcoatNormal), viewMatrix), material.clearcoatRoughness);
+        #endif
+      }`,
     shade: /* glsl */ `
       {
+        // Woven carbon and rubber scatter the sun; only paint throws it back whole.
+        reflectedLight.directSpecular *= gGlint;
         float open = vShade;
         // Wheels turn, so what shades them is worked out from where they are.
         reflectedLight.indirectDiffuse *= open;
@@ -256,7 +285,15 @@ export function carMaterial(
           clearcoatSpecularIndirect *= dull * smoothstep(0.02, 0.5, open);
         #endif
         reflectedLight.directDiffuse *= mix(open, 1.0, 0.55);
-        if (uUnder > 0.0) {
+        if (uUnder > 0.0 && uProbeOn > 0.5) {
+          // The lamps in a tunnel are in what the car sees. The sun is not.
+          float dim = 1.0 - uUnder;
+          reflectedLight.directDiffuse *= dim;
+          reflectedLight.directSpecular *= dim;
+          #ifdef USE_CLEARCOAT
+            clearcoatSpecularDirect *= dim;
+          #endif
+        } else if (uUnder > 0.0) {
           // In a tunnel there is no sky to reflect. There are two rows of lamps, and
           // they run over the paint one after another.
           vec3 back = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
@@ -265,7 +302,7 @@ export function carMaterial(
           float row = exp(-gPow(abs(abs(side) / up - 1.15) * 2.1, 2.0)) * smoothstep(0.02, 0.25, back.y);
           float lamp = smoothstep(0.25, 0.40, abs(fract((uAlong + clamp(onward / up, -9.0, 9.0) * 4.0) / 6.4) - 0.5) * 2.0);
           float shine = 0.05 + 0.75 * gPow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 4.0);
-          vec3 seen = vec3(1.0, 0.80, 0.52) * (0.03 + 3.4 * row * lamp) * shine * open;
+          vec3 seen = vec3(1.0, 0.80, 0.52) * (0.03 + 3.4 * row * lamp) * shine * open * gCoat;
           float dim = 1.0 - uUnder;
           reflectedLight.directDiffuse *= dim;
           reflectedLight.directSpecular *= dim;
