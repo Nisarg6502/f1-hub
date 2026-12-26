@@ -208,6 +208,49 @@ class Surroundings(unittest.TestCase):
         far = np.hypot(*(np.stack(np.meshgrid(np.arange(water.shape[1]), np.arange(water.shape[0])), axis=-1) * sr.RES_M - [330, 470]).transpose(2, 0, 1)) > 140
         self.assertLessEqual(water[far].max(), sr.PAINTED)
 
+    def test_unmeasured_buildings_are_as_tall_as_their_neighbours(self) -> None:
+        for k in range(6):
+            self.map.box(-300 + k * 40, 200, 20, 20, building="apartments", **{"building:levels": "8"})
+        self.map.box(-300, 240, 20, 20, building="yes")
+        self.map.box(-260, 240, 20, 20, building="yes", height="5")
+        self.map.box(-220, 240, 20, 20, building="shed")
+        _, areas, ground = self.ready()
+        blocks, _, tally = sr.build_blocks(self.map.osm, areas, self.road, self.canvas.blank(), ground["water"], self.canvas)
+        tall = {(round(b["ring"][:, 0].min()), round(b["ring"][:, 1].min())): b["h"] for b in blocks}
+        self.assertEqual(tally["like"], 1)
+        self.assertGreater(tall[-300, 240], 20)
+        self.assertEqual(tall[-260, 240], 5)
+        self.assertLess(tall[-220, 240], 10)
+
+    def test_a_building_mapped_in_parts_is_drawn_as_its_parts(self) -> None:
+        self.map.box(-300, 200, 60, 40, building="yes", height="10", name="Podium")
+        self.map.box(-300, 200, 30, 40, **{"building:part": "yes", "height": "80", "building:colour": "yellow"})
+        self.map.box(-270, 200, 30, 40, **{"building:part": "yes"})
+        _, areas, ground = self.ready()
+        blocks, _, _ = sr.build_blocks(self.map.osm, areas, self.road, self.canvas.blank(), ground["water"], self.canvas)
+        self.assertEqual(sorted(b["h"] for b in blocks), [10, 80])
+        # And a yellow building is not the yellow of a road sign.
+        tower = next(b for b in blocks if b["h"] == 80)
+        self.assertGreater(tower["wall"] & 255, 100)
+
+    def test_what_we_know_better_replaces_what_the_map_says(self) -> None:
+        self.map.box(-300, 200, 60, 40, building="hotel", name="Grand", **{"building:levels": "2"})
+        self.map.box(-200, 200, 60, 40, building="yes")
+        _, areas, ground = self.ready()
+        known = [("Grand", {"h": 27.0, "style": "belle", "roof": "mansard", "wall": "#f1e8d6"}), ((-170, 220), {"h": 12.0})]
+        blocks, _, tally = sr.build_blocks(self.map.osm, areas, self.road, self.canvas.blank(), ground["water"], self.canvas, known)
+        self.assertEqual(tally["known"], 2)
+        self.assertEqual([(b["h"], b["style"]) for b in blocks][0], (27.0, "belle"))
+        self.assertEqual(blocks[0]["wall"], 0xF1E8D6)
+        self.assertEqual(blocks[1]["h"], 12.0)
+
+    def test_weekend_stands_and_pits_stand_behind_the_barrier(self) -> None:
+        self.ready()
+        wall = {-1: np.full(self.road.count, 2.0), 1: np.full(self.road.count, 2.0)}
+        stand, = sr.weekend_stands(self.road, wall, [(100, 160, 1, 10.0, 8.0, 2.5)])
+        ring = np.vstack([sr.stand_ring(stand), sr.weekend_pits(self.road, wall, (200, 300, -1, 9.0, 11.0, 10.0))["ring"]])
+        self.assertGreater((self.road.tree.query(ring)[0] - self.road.right.max()).min(), 3.5)
+
     def test_cars_park_inside_the_car_park(self) -> None:
         self.map.box(340, -50, 60, 100, amenity="parking")
         _, areas, _ = self.ready()

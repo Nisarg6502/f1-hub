@@ -195,7 +195,7 @@ function Car({ runtime, id, parts, air, shade, fine, standings, tunnels }: {
     const accent = second ? "#d8ef1c" : kit ? "#0c0d0f" : "#f2f2ef";
     const made = carMaterial(air, {
       accent, sheet: NOTHING, satin: kit?.satin ?? 0,
-      helmet: kit?.drivers[number]?.helmet ?? ["#d2d2d0", second ? "#d8ef1c" : paint],
+      helmet: kit?.drivers[number]?.helmet ?? ["stripes", "#d2d2d0", second ? "#d8ef1c" : paint, "#101114"],
     });
     // Always see-through as far as the renderer knows, so thinning out does not
     // mean a new shader halfway round the lap.

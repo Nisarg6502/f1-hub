@@ -262,15 +262,17 @@ export function buildSkirts(road: Road, ground: Ground): BufferGeometry[] {
 /* ------------------------------------------------------------------ */
 
 /** Lakes, rivers and the sea, and the banks down to them. */
-export function buildWater(map: GhostSurroundings, ground: Ground): { surface: BufferGeometry; banks: BufferGeometry } | null {
-  const surfaces: BufferGeometry[] = [];
+export function buildWater(map: GhostSurroundings, ground: Ground): { surface: BufferGeometry | null; pools: BufferGeometry | null; banks: BufferGeometry } | null {
+  const surfaces: BufferGeometry[] = [], pools: BufferGeometry[] = [];
   const bankAt: number[] = [], bankIndex: number[] = [];
-  for (const { u, p, holes } of map.waters) {
+  for (const { u: level, p, holes, swim } of map.waters) {
     const rings = [p, ...holes].map((ring) => {
       const points: Vector2[] = [];
       for (let i = 0; i < ring.length; i += 2) points.push(new Vector2(ring[i] / 10, -ring[i + 1] / 10));
       return points;
     });
+    // A pool is filled to just under its edge. A lake lies where it lies.
+    const u = swim ? Math.min(...rings[0].map((q) => ground.heightAt(q.x, q.y))) - 0.22 : level;
     const faces = ShapeUtils.triangulateShape(rings[0], rings.slice(1));
     const flat = rings.flat();
     const position = new Float32Array(flat.length * 3);
@@ -281,7 +283,7 @@ export function buildWater(map: GhostSurroundings, ground: Ground): { surface: B
     for (let i = 1; i < normal.length; i += 3) normal[i] = 1;
     surface.setAttribute("normal", new BufferAttribute(normal, 3));
     surface.setIndex(faces.flat());
-    surfaces.push(surface);
+    (swim ? pools : surfaces).push(surface);
     for (const ring of rings) {
       ring.forEach((a, i) => {
         const b = ring[(i + 1) % ring.length];
@@ -292,16 +294,20 @@ export function buildWater(map: GhostSurroundings, ground: Ground): { surface: B
       });
     }
   }
-  if (!surfaces.length) return null;
+  if (!surfaces.length && !pools.length) return null;
   const banks = new BufferGeometry();
   banks.setAttribute("position", new BufferAttribute(new Float32Array(bankAt), 3));
   banks.setIndex(bankIndex);
   banks.computeVertexNormals();
   banks.computeBoundingSphere();
-  const surface = mergeGeometries(surfaces);
-  surfaces.forEach((geometry) => geometry.dispose());
-  surface.computeBoundingSphere();
-  return { surface, banks };
+  const whole = (parts: BufferGeometry[]) => {
+    if (!parts.length) return null;
+    const merged = mergeGeometries(parts);
+    parts.forEach((geometry) => geometry.dispose());
+    merged.computeBoundingSphere();
+    return merged;
+  };
+  return { surface: whole(surfaces), pools: whole(pools), banks };
 }
 
 /* ------------------------------------------------------------------ */

@@ -93,6 +93,7 @@ class Livery:
         self.swatches = {"plane": base, "mirror": base, "nut": "#9a7326"}
         self.hoop = {row: Image.new("RGB", (HOOP_HALF * 4, tall * 2), hexed(base)) for row, (_, tall) in HOOP_ROWS.items()}
         self.badge: tuple[str, str, float] | None = None
+        self.ring: str | None = None
         self.decals: dict[str, Decal] = {}
         self.satin = 0.0
         self.numbers: list[Image.Image] = []
@@ -344,12 +345,13 @@ class Livery:
 
     # ---- drivers --------------------------------------------------------
 
-    def driver(self, number: int, helmet: tuple[str, str], font: str, ink: str, slant: float = 0.0, edge: str | None = None,
+    def driver(self, number: int, helmet: tuple, font: str, ink: str, slant: float = 0.0, edge: str | None = None,
                side: tuple[float, float, float] | None = None, top: tuple[float, float] | None = None, top_ink: str | None = None) -> None:
         """A driver's own marks: numbers on the fin and the nose, and a helmet.
 
         `side` is x, y and height in pixels of the side view; `top` is metres
-        ahead and height in metres. They are kept to one corner of the sheet
+        ahead and height in metres. `helmet` is a pattern and its three colours,
+        most of it first: see `HELMETS` in car-material.ts. They are kept to one corner of the sheet
         and put in place when the car is known.
         """
         patches = []
@@ -393,7 +395,13 @@ class Livery:
     def _rim(self) -> Image.Image:
         """The rear wheel's face, straight from the picture and made round."""
         cx, cy, rx, ry = 1631.5, 286, 87.5, 86
-        return self.picture.convert("RGB").resize((RIM_SIZE, RIM_SIZE), Image.LANCZOS, box=(cx - rx, cy - ry, cx + rx, cy + ry))
+        rim = self.picture.convert("RGB").resize((RIM_SIZE, RIM_SIZE), Image.LANCZOS, box=(cx - rx, cy - ry, cx + rx, cy + ry))
+        if self.ring:
+            big = rim.resize((RIM_SIZE * 4, RIM_SIZE * 4), Image.LANCZOS)
+            edge = RIM_SIZE * 4 * 0.055
+            ImageDraw.Draw(big).ellipse((edge, edge, big.width - edge, big.height - edge), outline=hexed(self.ring), width=round(RIM_SIZE * 4 * 0.06))
+            rim = big.resize(rim.size, Image.LANCZOS)
+        return rim
 
     @staticmethod
     def _spin(rim: Image.Image, wide: int) -> np.ndarray:

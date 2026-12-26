@@ -100,7 +100,7 @@ const SOIL = /* glsl */ `
       }
       if (grass < 0.99) {
         // In a town, whatever nobody has mapped is pavement or yard.
-        lay(s, ${skin("pavers", "p", "dx", "dy")}, mix(vec3(0.17, 0.162, 0.150), vec3(0.25, 0.240, 0.222), slow), 0.6, 0.8, 1.0 - grass);
+        lay(s, ${skin("pavers", "p", "dx", "dy")}, mix(vec3(0.125, 0.120, 0.113), vec3(0.205, 0.198, 0.185), slow) * (0.82 + 0.36 * slower), 0.6, 0.8, 1.0 - grass);
         // Nobody paves a cliff. It is scrub, with the rock showing through.
         float cliff = smoothstep(0.045, 0.13, steep + (fine.g - 0.5) * 0.05) * (1.0 - grass) * (1.0 - paving);
         if (cliff > 0.01) {
@@ -110,7 +110,7 @@ const SOIL = /* glsl */ `
           s.slope = mix(s.slope, (leaves.ba - 0.502) * 4.0, cliff * bush);
         }
       }
-      if (paving > 0.01) lay(s, ${skin("pavers", "p", "dx", "dy")}, vec3(0.235, 0.225, 0.208) * mix(0.8, 1.15, slow), 0.6, 0.8, paving);
+      if (paving > 0.01) lay(s, ${skin("pavers", "p", "dx", "dy")}, vec3(0.200, 0.192, 0.178) * mix(0.78, 1.15, slow) * (0.85 + 0.3 * slower), 0.6, 0.8, paving);
       if (wood > 0.01) {
         // Woods too far off to plant, as the tops of their trees.
         float tops = smoothstep(0.75, 1.0, wild);
@@ -132,6 +132,29 @@ const SOIL = /* glsl */ `
     }
     if (tarmac > 0.01) {
       lay(s, ${skin("worn", "p", "dx", "dy")}, mix(vec3(0.088, 0.087, 0.085), vec3(0.150, 0.146, 0.138), slow * 0.7 + slower * 0.3), 0.6, 1.0, tarmac);
+    }
+    // Steeper than that and somebody has built a wall to hold it up: courses of
+    // stone with a ledge every so often, and whatever grows out of the joints.
+    float held = smoothstep(0.24, 0.36, steep) * uUrban * (1.0 - gravel);
+    if (held > 0.01) {
+      vec4 leaves = textureGrad(uGrit, p / 9.0, dx / 9.0, dy / 9.0);
+      vec2 w = vec2(p.x + p.y * 0.62, vWorld.y), wx = dFdx(w), wy = dFdy(w);
+      float far_ = smoothstep(0.06, 0.4, max(length(wx), length(wy)));
+      float row = floor(w.y / 0.55);
+      vec2 brick = vec2(w.x / 1.15 + 0.5 * mod(row, 2.0) + 0.3 * gHash(vec2(row, 3.0)), w.y / 0.55);
+      vec2 in_ = abs(fract(brick) - 0.5);
+      float joint = mix(smoothstep(0.40, 0.49, max(in_.x * 1.02, in_.y)), 0.12, far_);
+      float each = mix(gHash(floor(brick)), 0.5, far_);
+      float stain = textureGrad(uGrit, vec2(w.x / 5.0, w.y / 41.0), vec2(wx.x / 5.0, wx.y / 41.0), vec2(wy.x / 5.0, wy.y / 41.0)).r;
+      vec3 stone = mix(vec3(0.36, 0.315, 0.245), vec3(0.47, 0.42, 0.335), each) * (0.62 + 0.62 * stain) * (1.0 - 0.45 * joint);
+      float ledge = fract(w.y / 7.5);
+      stone *= 1.0 - 0.5 * smoothstep(0.90, 0.97, ledge) + 0.25 * smoothstep(0.0, 0.03, 0.03 - ledge);
+      float green = smoothstep(0.50, 0.66, slow * 0.5 + leaves.r * 0.35 + 0.30 * smoothstep(0.35, 0.0, ledge));
+      stone = mix(stone, uTrees * (0.45 + 1.3 * leaves.g), green);
+      s.col = mix(s.col, stone, held);
+      s.slope = mix(s.slope, (leaves.ba - 0.502) * 2.5 * green, held);
+      s.rough = mix(s.rough, 0.92, held);
+      s.hard = mix(s.hard, 0.3, held);
     }
     // Too narrow to pour: a stream is dark, wet and shiny, and so is the edge of a lake.
     float damp = smoothstep(0.18, 0.34, a.b);
@@ -231,6 +254,27 @@ export function vergeMaterial(uniforms: WorldUniforms, land: LandUniforms, look:
   });
 }
 
+/** A swimming pool: tiles under a metre and a half of clean water. */
+export function poolMaterial(uniforms: WorldUniforms): MeshStandardMaterial {
+  return dress(new MeshStandardMaterial({ color: "#1fb4d2", roughness: 0.12 }), uniforms, {
+    key: "pool",
+    glint: 0.4,
+    head: `${GRIT}\nvec2 gWave;`,
+    colour: /* glsl */ `
+      {
+        vec2 p = vWorld.xz;
+        gWave = (texture2D(uGrit, p / 5.1 + uTime * vec2(0.013, 0.009)).ba + texture2D(uGrit, p.yx / 2.9 - uTime * vec2(0.02, 0.013)).ba - 1.004) * 0.35;
+        float lane = 1.0 - smoothstep(0.06, 0.12, abs(fract(dot(p, vec2(0.985, -0.17)) / 2.5) - 0.5) * 2.5);
+        float light = smoothstep(0.48, 0.62, texture2D(uGrit, p / 2.3 + gWave * 0.2 + uTime * 0.01).g);
+        diffuseColor.rgb *= (0.86 + 0.5 * light) * (1.0 - 0.55 * lane);
+      }`,
+    normal: "normal = tilt(normal, gWave);",
+    // Lit from inside: the light goes in, off the white tiles, and out again.
+    shade: "reflectedLight.indirectDiffuse += diffuseColor.rgb * uSunLight * max(uSunDir.y, 0.0) * 0.18; reflectedLight.indirectSpecular *= 0.45;",
+    out: DIM,
+  });
+}
+
 /** Open water: nearly black looking down, all sky looking across. */
 export function waterMaterial(uniforms: WorldUniforms, colour: string): MeshStandardMaterial {
   return dress(new MeshStandardMaterial({ color: colour, roughness: 0.06, metalness: 0 }), uniforms, {
@@ -267,6 +311,14 @@ export function bankMaterial(uniforms: WorldUniforms, kind: "stone" | "earth" | 
         float slow = texture2D(uGrit, p / 17.0).g;
         gSkin = ${skin(surface[kind], "p", "dFdx(p)", "dFdy(p)")};
         diffuseColor.rgb = gSkin.tint * ${colour[kind]};
+        ${kind === "stone" ? /* glsl */ `
+        {
+          // Courses of cut stone.
+          float px = max(length(dFdx(p)), length(dFdy(p))), row = floor(vWorld.y / 0.55);
+          vec2 in_ = abs(fract(vec2(p.x / 1.15 + 0.5 * mod(row, 2.0), vWorld.y / 0.55)) - 0.5);
+          float joint = mix(smoothstep(0.40, 0.49, max(in_.x * 1.02, in_.y)), 0.12, smoothstep(0.06, 0.4, px));
+          diffuseColor.rgb = mix(vec3(0.33, 0.29, 0.23), vec3(0.45, 0.405, 0.325), texture2D(uGrit, vec2(p.x / 5.0, p.y / 41.0)).r) * (0.72 + 0.5 * slow) * (1.0 - 0.45 * joint);
+        }` : ""}
       }`,
     rough: "roughnessFactor = mix(gSkin.rough, 0.4, uWet);",
     out: DIM,
@@ -313,8 +365,8 @@ export function countryMaterial(uniforms: WorldUniforms, land: LandUniforms, loo
           vec2 f = abs(fract(house) - 0.5);
           float wall = step(0.38, pick) * step(max(f.x, f.y), 0.34);
           float seen = 1.0 - smoothstep(0.3, 1.4, length(fwidth(house)));
-          vec3 paint = mix(vec3(0.44, 0.40, 0.34), vec3(0.42, 0.22, 0.14), step(0.72, pick));
-          col = mix(col, mix(vec3(0.26, 0.235, 0.20), mix(col * 0.8, paint, wall), seen), town);
+          vec3 paint = mix(vec3(0.40, 0.365, 0.31), vec3(0.34, 0.215, 0.15), step(0.76, pick)) * (0.75 + 0.45 * gHash(floor(house) + 7.0));
+          col = mix(col, mix(vec3(0.24, 0.225, 0.19), mix(col * 0.85, paint, wall * 0.85), seen), town);
         }
         gHill = (crowns.ba - 0.502) * 2.4 * woods + (small.ba - 0.502) * 0.7;
         gSea = smoothstep(0.55, 0.95, vWet);

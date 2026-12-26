@@ -71,8 +71,8 @@ def mclaren(car: Livery) -> None:
     car.wing_logo("mastercard", 2.3, 0.42, 0.2)
     car.flap(papaya, "okx", 0.56, "#101012", squash=0.8)
     car.swatches["mirror"] = teal
-    car.driver(81, ("#1c7fc4", "#f2c21a"), "ariblk.ttf", "#17120f", top=(1.78, 0.12))
-    car.driver(1, ("#d9f01d", "#1a1a1a"), "ariblk.ttf", "#17120f", top=(1.78, 0.12))
+    car.driver(81, ("swirl", "#1c7fc4", "#f2c21a", "#101114"), "ariblk.ttf", "#17120f", top=(1.78, 0.12))
+    car.driver(1, ("squiggle", "#d0ee1c", "#12130f", "#12130f"), "ariblk.ttf", "#17120f", top=(1.78, 0.12))
     car.badge = ("allwyn", WHITE, 0.7)
 
 
@@ -91,7 +91,7 @@ def mercedes(car: Livery) -> None:
     car.shape(teal, [(832, 189), (900, 190), (925, 203), (1000, 219), (1120, 237), (1300, 266), (1442, 296), (1300, 276),
                      (1120, 262), (1002, 253), (925, 246), (892, 228), (866, 204)])
     halo(car, BLACK)
-    hoop_words(car, ("CROWDSTRIKE", "ariblk.ttf", WHITE, 0.25, 0.18))
+    hoop_words(car, ("CROWDSTRIKE", "ariblk.ttf", WHITE, 0.25, 0.18), ("AMD", "arialbd.ttf", WHITE, 0.52, 0.075))
 
     car.logo("microsoft", (1040, 42, 1208, 84), lean=2, level=(110, 180))
     car.logo("solera", (1134, 94, 1256, 120), WHITE, level=(120, 190))
@@ -113,7 +113,7 @@ def mercedes(car: Livery) -> None:
     car.wing_logo("petronas", 2.32, 0.5, 0.44)
     car.flap(BLACK, "petronas", 0.84, squash=1.0)
     car.satin = 0.35
-    for number, helmet in ((63, ("#2bb3e6", "#f4f4f4")), (12, ("#f0f0f2", "#2a5bd0"))):
+    for number, helmet in ((63, ("plain", "#19b3c2", "#0c1416", "#e8f2f2")), (12, ("cap", "#2b4fc0", "#f1f1ee", "#e8642a"))):
         car.driver(number, helmet, "ariblk.ttf", BLACK, edge="#0fa598", side=(1488, 113, 43), top=(1.8, 0.12), top_ink="#15171a")
     car.badge = ("petronas", WHITE, 0.86)
 
@@ -129,7 +129,7 @@ def ferrari(car: Livery) -> None:
     car.stripe(red, [(888, 163), (920, 164), (1145, 191), (1221, 197), (1252, 190), (1284, 164), (1322, 112), (1342, 101), (1373, 101), (1374, 10)], 4.5)
     car.stripe(white, [(640, 170), (760, 167), (900, 169)], 2.5)
     halo(car, BLACK, white)
-    hoop_words(car, ("DXC", "bahnschrift.ttf", WHITE, 0.31, 0.105))
+    hoop_words(car, ("DXC", "bahnschrift.ttf", WHITE, 0.31, 0.105), ("hp", "arialbi.ttf", "#2a66d8", 0.0, 0.035))
     for colour, x in (("#0c8a45", 62), (white, 106), (red, 150)):
         car.shape(colour, [(x, 352), (x + 44, 354), (x + 44, 362), (x, 360)], "side")
 
@@ -159,7 +159,7 @@ def ferrari(car: Livery) -> None:
     car.flap(BLACK, "hp", 0.13, shift=0.36)
     car.swatches["mirror"] = red
     car.satin = 0.45
-    for number, helmet in ((16, ("#d5141f", "#f2f2f2")), (44, ("#f2d01a", "#7a2a86"))):
+    for number, helmet in ((16, ("cap", "#d5141f", "#f2f2f0", "#d5141f")), (44, ("plain", "#f2cf12", "#2a2410", "#2a2410"))):
         car.driver(number, helmet, "ariblk.ttf", WHITE, slant=0.2, side=(1487, 116, 50), top=(1.78, 0.12))
 
 
@@ -183,7 +183,7 @@ def red_bull(car: Livery) -> None:
     car.shape(navy, [(150, 95), (270, 95), (270, 300), (190, 320), (150, 320)], "blocks")
     car.shape("#ffc20e", [(40, 95), (196, 95), (206, 300), (140, 325), (40, 345)], "blocks")
     halo(car, BLACK, navy)
-    hoop_words(car, ("DAMAC", "arialbd.ttf", WHITE, 0.17, 0.1), ("Mobil 1", "arialbd.ttf", WHITE, 0.42, 0.08))
+    hoop_words(car, ("DAMAC", "arialbd.ttf", WHITE, 0.17, 0.1), ("VISA", "arialbi.ttf", WHITE, 0.41, 0.06))
     car.art("bull", BULL_AT, {**BULL, "#1b2a78": None, "#0a0f3a": None, "#4a5f9a": None}, flips=True)
     car.art("bull-head", [(1056, 40), (1130, 44), (1262, 64), (1240, 100), (1190, 128), (1056, 136)],
             {**BULL, "#1b2a78": None, "#0a0f3a": None}, flips=True, place=False)
@@ -209,7 +209,7 @@ def red_bull(car: Livery) -> None:
     car.wing_logo("red-bull", 2.3, 0.5, 0.4)
     car.flap(navy, "oracle", 0.78)
     car.satin = 0.75
-    for number, helmet in ((3, ("#f2f2f2", "#d5141f")), (6, ("#2f9fd6", "#f0f0f0")), (30, ("#ececee", "#c8202c"))):
+    for number, helmet in ((3, ("lion", "#f0efec", "#25357f", "#cf1a26")), (6, ("swirl", "#2f9fd6", "#f0f0f0", "#14204e")), (30, ("shards", "#f1f0ec", "#e2572a", "#1c2c6c"))):
         car.driver(number, helmet, "ariblk.ttf", "#d50f2a", slant=0.12, edge=white, side=(1487, 114, 46), top=(1.76, 0.13))
 
 
@@ -234,7 +234,7 @@ def racing_bulls(car: Livery) -> None:
     car.shape(blue, [(270, 262), (270, 300), (190, 322), (190, 290)], "blocks")
     car.shape("#ffc20e", [(40, 95), (196, 95), (206, 300), (140, 325), (40, 345)], "blocks")
     halo(car, BLACK, white)
-    hoop_words(car, ("XM TRADING", "arialbi.ttf", WHITE, 0.2, 0.17))
+    hoop_words(car, ("XM TRADING", "arialbi.ttf", WHITE, 0.24, 0.17), ("Red Bull", "ariblk.ttf", WHITE, 0.0, 0.13))
     car.art("bull", BULL_AT, {**BULL, "#0a0b0d": BLACK}, flips=True)
     car.art("bull-head", [(1056, 40), (1130, 44), (1262, 64), (1240, 100), (1190, 128), (1056, 136)], BULL, flips=True, place=False)
     car.side_stamp("bull-head", (212, 276), 84, on="blocks")
@@ -259,7 +259,7 @@ def racing_bulls(car: Livery) -> None:
     car.write("tudor", "TUDOR", "timesbd.ttf", "#17130f")
     car.flap(white, "tudor", 0.72, squash=0.8)
     car.satin = 0.3
-    for number, helmet in ((41, ("#f0f0f0", "#e31b23")), (30, ("#ececee", "#c8202c"))):
+    for number, helmet in ((41, ("swirl", "#f0f0f0", "#e31b23", "#1c2c6c")), (30, ("shards", "#f1f0ec", "#e2572a", "#1c2c6c"))):
         car.driver(number, helmet, "ariblk.ttf", "#c4141f", slant=0.12, edge="#f3f2ef", side=(1487, 116, 48), top=(1.76, 0.12))
     car.write("hahnair", "hahnair", "arialbd.ttf")
     car.badge = ("hahnair", None, 0.7)
@@ -307,7 +307,7 @@ def williams(car: Livery) -> None:
     car.flap(BLACK, "atlassian", 0.84, WHITE)
     car.swatches["mirror"] = blue
     car.satin = 0.35
-    for number, helmet in ((55, ("#d8322a", "#f5c518")), (23, ("#f3f3f3", "#1b3fae"))):
+    for number, helmet in ((55, ("swirl", "#2347b8", "#d8322a", "#f5c518")), (23, ("cap", "#1b3fae", "#f3f3f3", "#d8322a"))):
         car.driver(number, helmet, "ariblk.ttf", WHITE, top=(1.78, 0.13))
 
 
@@ -357,7 +357,7 @@ def aston_martin(car: Livery) -> None:
     car.flap(BLACK, "aramco", 0.7, WHITE, squash=0.8)
     car.swatches["mirror"] = green
     car.satin = 0.45
-    car.driver(14, ("#2c74c9", "#f2c81c"), "ariblk.ttf", lime, top=(1.76, 0.13))
+    car.driver(14, ("swirl", "#2c74c9", "#f2c81c", "#0d6b52"), "ariblk.ttf", lime, top=(1.76, 0.13))
     car.badge = ("boss", WHITE, 0.6)
 
 
@@ -399,14 +399,19 @@ def alpine(car: Livery) -> None:
     car.logo("indramind", (1742, 160, 1834, 200), WHITE, level=(110, 170))
     car.logo("businessolver", (820, 98, 886, 122), "#1c0a16", lean=6, level=(80, 40))
 
-    for name, z, wide in (("a", 2.46, 0.1), ("msc", 2.35, 0.15), ("eni", 2.23, 0.17), ("moser", 2.11, 0.19), ("avature", 2.01, 0.18)):
-        car.top_logo(name, z, wide, 0, WHITE)
+    car.top_shape(pink, [(2.43, 0), (2.42, 0.06), (2.36, 0.115), (2.2, 0.14), (1.7, 0.165), (1.2, 0.19), (0.86, 0.2), (0.86, 0)])
+    car.top_logo("a", 2.51, 0.085, 0, WHITE)
+    car.write("bwt-word", "BWT", "ariblk.ttf")
+    for name, z, wide in (("eni", 2.31, 0.13), ("msc", 2.2, 0.13), ("bwt-word", 2.03, 0.17), ("moser", 1.62, 0.17)):
+        car.top_logo(name, z, wide, 0, "#171040")
     car.wing_shape(pink, [(2.5, 0.42), (2.5, 0.95), (2.05, 0.95), (2.05, 0.8), (2.3, 0.6)])
-    car.wing_logo("bwt", 2.32, 0.4, 0.26)
+    car.wing_shape(pink, [(2.44, 0.14), (2.44, 0.95), (2.2, 0.95), (2.2, 0.14)])
+    car.wing_logo("bwt-word", 2.32, 0.5, 0.36, "#1f2f96")
     car.flap(blue, "bwt", 0.5, squash=0.8)
     car.satin = 0.25
-    for number, helmet in ((10, ("#ececf0", "#2148b8")), (43, ("#9fd0f0", "#f4f4f4"))):
-        car.driver(number, helmet, "arialbd.ttf", WHITE, side=(1488, 116, 52), top=(1.77, 0.13))
+    for number, helmet in ((10, ("cap", "#2148b8", "#f1f1f1", "#f277b8")), (43, ("shards", "#a7d6ee", "#dd3a44", "#f4f4f4"))):
+        car.driver(number, helmet, "arialbd.ttf", WHITE, side=(1488, 116, 52), top=(1.81, 0.12), top_ink="#171040")
+    car.ring = pink
 
 
 def haas(car: Livery) -> None:
@@ -461,7 +466,7 @@ def haas(car: Livery) -> None:
     car.wing_logo("gazoo", 2.33, 0.46, 0.34, red)
     car.flap(white, "haas", 0.6, "#101113", squash=0.75)
     car.satin = 0.2
-    car.driver(87, ("#d8ec1c", "#1d3a8c"), "ariblk.ttf", "#101113", top=(1.76, 0.13))
+    car.driver(87, ("swirl", "#1c2f86", "#cfe81c", "#f0f0f0"), "ariblk.ttf", "#101113", top=(1.76, 0.13))
 
 
 def audi(car: Livery) -> None:
@@ -493,7 +498,7 @@ def audi(car: Livery) -> None:
     car.flap(BLACK, "rings", 0.5, "#f52a1c")
     car.swatches["mirror"] = silver
     car.satin = 0.55
-    for number, helmet in ((5, ("#f2d21c", "#1c8a3c")), (27, ("#ececec", "#d8322a"))):
+    for number, helmet in ((5, ("swirl", "#f2d21c", "#1c8a3c", "#1b3fae")), (27, ("cap", "#d23a30", "#dfe3e2", "#2a2c30"))):
         car.driver(number, helmet, "ariblk.ttf", red, top=(1.77, 0.13))
     car.badge = ("revolut", None, 0.7)
     car.swatches["nut"] = "#a81c16"

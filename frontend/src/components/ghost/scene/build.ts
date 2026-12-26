@@ -272,18 +272,19 @@ function dilate(mask: Uint8Array, before: number, after: number): Uint8Array {
 }
 
 /** Kerbs on the inside of each corner, and on the outside where cars run wide. */
-export function buildKerbs(road: Road): BufferGeometry[] {
+/** On streets they are only where a corner is tight enough to cut. */
+export function buildKerbs(road: Road, street = false): BufferGeometry[] {
   const metres = (m: number) => Math.round(m / road.spacing);
   return ([-1, 1] as const).map((side) => {
     const inside = new Uint8Array(road.count);
     const outside = new Uint8Array(road.count);
     for (let i = 0; i < road.count; i += 1) {
-      if (road.curvature[i] * side > 0.0055) inside[i] = 1;
-      if (road.curvature[i] * side < -0.0075) outside[i] = 1;
+      if (road.curvature[i] * side > (street ? 0.0125 : 0.0055)) inside[i] = 1;
+      if (road.curvature[i] * side < (street ? -0.021 : -0.0075)) outside[i] = 1;
     }
-    const inner = dilate(inside, metres(8), metres(8));
+    const inner = dilate(inside, metres(street ? 4 : 8), metres(street ? 4 : 8));
     // Exit kerb: starts mid-corner on the outside and runs on down the road.
-    const exit = dilate(outside, 0, metres(34));
+    const exit = dilate(outside, 0, metres(street ? 12 : 34));
     const half = side === -1 ? road.halfLeft : road.halfRight;
     return buildStrip(
       road,

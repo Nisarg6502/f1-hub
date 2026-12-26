@@ -20,6 +20,9 @@ export interface CarUniforms {
   uAccent2: IUniform<Color>;
   uHelmet: IUniform<Color>;
   uHelmet2: IUniform<Color>;
+  uHelmet3: IUniform<Color>;
+  /** Which pattern it has: a place in `HELMETS`. */
+  uPattern: IUniform<number>;
   uCompound: IUniform<Color>;
   uSheet: IUniform<Texture>;
   uBrake: IUniform<number>;
@@ -36,6 +39,9 @@ export interface CarUniforms {
   uAcross: IUniform<Vector3>;
 }
 
+/** Patterns a helmet can have, by the names the livery script uses. */
+const HELMETS = ["stripes", "squiggle", "swirl", "plain", "cap", "shards", "lion"];
+
 const is = (part: number) => `(abs(vPart - ${part}.0) < 0.5)`;
 
 export function carMaterial(
@@ -45,8 +51,10 @@ export function carMaterial(
   const uniforms: CarUniforms = {
     uSatin: { value: options.satin },
     uAccent2: { value: new Color(options.accent) },
-    uHelmet: { value: new Color(options.helmet[0]) },
-    uHelmet2: { value: new Color(options.helmet[1]) },
+    uHelmet: { value: new Color(options.helmet[1]) },
+    uHelmet2: { value: new Color(options.helmet[2]) },
+    uHelmet3: { value: new Color(options.helmet[3]) },
+    uPattern: { value: Math.max(0, HELMETS.indexOf(options.helmet[0])) },
     uCompound: { value: new Color("#e3242b") },
     uSheet: { value: options.sheet },
     uBrake: { value: 0 },
@@ -81,6 +89,8 @@ export function carMaterial(
       uniform vec3 uAccent2;
       uniform vec3 uHelmet;
       uniform vec3 uHelmet2;
+      uniform vec3 uHelmet3;
+      uniform float uPattern;
       uniform vec3 uCompound;
       uniform float uBrake;
       uniform float uBeacon;
@@ -179,10 +189,51 @@ export function carMaterial(
         } else if (${is(PART.helmet)}) {
           vec3 q = p - vec3(0.0, 0.725, 0.105);
           col = uHelmet;
-          float crown = abs(q.x) - 0.018;
-          col = mix(col, uHelmet2, (1.0 - above(abs(abs(q.x) - 0.045) - 0.014)) * step(0.0, q.y));
-          col = mix(col, vec3(0.02), (1.0 - above(crown)) * step(0.02, q.y));
-          col = mix(col, uHelmet2, 1.0 - above(q.y + 0.028 + q.z * 0.25));
+          float turn = atan(abs(q.x), q.z), lift = q.y / 0.135;
+          vec2 on = vec2(turn * 1.1, lift);
+          if (uPattern < 0.5) {
+            col = mix(col, uHelmet2, (1.0 - above(abs(abs(q.x) - 0.045) - 0.014)) * step(0.0, q.y));
+            col = mix(col, vec3(0.02), (1.0 - above(abs(q.x) - 0.018)) * step(0.02, q.y));
+            col = mix(col, uHelmet2, 1.0 - above(q.y + 0.028 + q.z * 0.25));
+          } else if (uPattern < 1.5) {
+            // Doodled over from edge to edge.
+            float n = gNoise(vec2(q.x, q.z + q.y * 0.6) * 46.0) * 0.65 + gNoise(vec2(q.y - q.x * 0.4, q.z) * 58.0 + 7.0) * 0.35;
+            float line_ = abs(fract(n * 4.2) - 0.5) - 0.13;
+            col = mix(uHelmet2, uHelmet, above(line_));
+          } else if (uPattern < 2.5) {
+            // Two colours sweeping back round the sides.
+            float sweep = on.y * 0.9 + sin(on.x * 1.7 + 0.5) * 0.55 - on.x * 0.32;
+            col = mix(col, uHelmet2, above(sweep - 0.05) * (1.0 - above(sweep - 0.42)));
+            col = mix(col, uHelmet3, above(sweep - 0.05) * (1.0 - above(sweep - 0.13)));
+            col = mix(col, uHelmet2, 1.0 - above(sweep + 0.62));
+          } else if (uPattern < 3.5) {
+            // One colour, piped along the edges of the vents.
+            col = mix(col, uHelmet2, 1.0 - above(abs(abs(q.x) - 0.052 + q.z * 0.12) - 0.0022));
+            col = mix(col, uHelmet2, (1.0 - above(abs(lift - 0.30 + on.x * 0.08) - 0.014)));
+            col = mix(col, uHelmet3, 1.0 - above(lift + 0.62));
+          } else if (uPattern < 4.5) {
+            // A cap over the top, a line round it, and the rest pale.
+            float brim = lift - 0.36 - 0.10 * cos(on.x * 2.0);
+            col = mix(uHelmet2, uHelmet, above(brim));
+            col = mix(col, uHelmet3, 1.0 - above(abs(brim + 0.13) - 0.035));
+            col = mix(col, uHelmet3, 1.0 - above(lift + 0.66));
+          } else if (uPattern < 5.5) {
+            vec2 tile = vec2(q.x, q.z + q.y * 0.35) * 26.0;
+            vec2 cell = floor(tile), in_ = fract(tile);
+            float pick = gHash(cell + step(in_.x + in_.y, 1.0) * 3.7);
+            vec3 shard = pick < 0.40 ? uHelmet : pick < 0.72 ? uHelmet2 : uHelmet3;
+            col = mix(uHelmet, shard, above(lift - 0.34));
+            col = mix(col, uHelmet2, 1.0 - above(abs(lift - 0.26) - 0.03));
+            col = mix(col, uHelmet3, 1.0 - above(lift + 0.55));
+          } else {
+            // Red mane on white, over blue.
+            float mane = gNoise(vec2(q.x * 70.0, q.z * 22.0)) - 0.46;
+            col = mix(uHelmet, uHelmet3, above(mane) * above(lift - 0.45));
+            col = mix(uHelmet2, col, above(lift - 0.30));
+            col = mix(col, vec3(0.86), 1.0 - above(abs(lift - 0.27) - 0.02));
+          }
+          // The strip across the top of the visor, where the biggest name goes.
+          col = mix(col, vec3(0.03), (1.0 - above(abs(lift - 0.13) - 0.05)) * step(0.3, q.z / max(length(q.xz), 1e-4)));
           gRough = 0.3; gCoat = 1.0; gCoatRough = 0.03;
         } else if (${is(PART.visor)}) {
           col = vec3(0.16, 0.10, 0.045); gRough = 0.1; gMetal = 1.0; gCoat = 1.0; gCoatRough = 0.02;

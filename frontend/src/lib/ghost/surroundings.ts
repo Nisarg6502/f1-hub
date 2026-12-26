@@ -9,9 +9,10 @@
 import type { TrackTerrain } from "@/lib/circuit-geometry";
 
 /** In the order the script writes them. */
-export const STYLES = ["plain", "pit", "shed", "canopy", "house", "flats", "office", "stone"] as const;
+export const STYLES = ["plain", "pit", "shed", "canopy", "house", "flats", "office", "stone", "belle", "decks"] as const;
 export type Style = (typeof STYLES)[number];
-export const ROOFS = ["", "flat", "gabled", "hipped", "pyramidal", "dome", "round", "skillion", "onion"] as const;
+export const ROOFS = ["", "flat", "gabled", "hipped", "pyramidal", "dome", "round", "skillion", "onion", "mansard"] as const;
+export const CROWNS = ["box", "drum", "dome", "spire"] as const;
 export const RAILS = ["fence", "wall", "hedge", "rail"] as const;
 
 export interface GhostBlock {
@@ -20,6 +21,16 @@ export interface GhostBlock {
   h: number;
   l?: number;
   r?: number;
+  /** Colours of its walls and its roof, where somebody knows them. */
+  c?: number;
+  q?: number;
+  /** Its height is from the ground at its highest, not its lowest. */
+  u?: 1;
+  /**
+   * Towers and domes on top of it: shape, east, north, height above the roof,
+   * width, depth and height in tenths of a metre, degrees turned, two colours.
+   */
+  x?: number[][];
   p: number[];
 }
 
@@ -43,13 +54,15 @@ export interface GhostSurroundings {
   country: { e_m: number; n_m: number; radii_m: number[]; spokes: number; u_m: number[]; sea_m: number };
   blocks: GhostBlock[];
   stands: GhostStand[];
+  /** Those are all of them, though this is a street circuit. */
+  placed?: boolean;
   rails: { k: number; p: number[] }[];
   trees_dm: number[];
   /** Threes: east, north, and bearing in degrees anticlockwise from east. */
   cars: number[];
   /** Fours: the same, and how long. */
   boats: number[];
-  waters: { u: number; p: number[]; holes: number[][] }[];
+  waters: { u: number; p: number[]; holes: number[][]; swim?: boolean }[];
   bridges: { p: [number, number]; way: [number, number]; w: number; s: number; foot: boolean }[];
   /** Stretches of the lap in a tunnel, metres. `to` can run past the line. */
   tunnels: [number, number][];

@@ -4,6 +4,11 @@ import { BufferAttribute, BufferGeometry, Vector3 } from "three";
 
 export type Point = readonly [number, number, number];
 
+const NO_COLOUR: Point = [0, 0, 0];
+
+/** A colour as it is written down, as light. */
+export const linear = (hex: number): Point => [hex >> 16, (hex >> 8) & 255, hex & 255].map((v) => Math.max(0.002, (v / 255) ** 2.2)) as unknown as Point;
+
 /**
  * Collects flat faces with a material number each. One buffer, one draw: a
  * circuit has a hundred stands and a thousand buildings.
@@ -14,7 +19,10 @@ export class Solid {
   private readonly uv: number[] = [];
   /** What it is made of, and a number to vary it by. */
   private readonly part: number[] = [];
+  private readonly tint: number[] = [];
   private readonly index: number[] = [];
+  /** Colour of what is added next, linear, or null to leave it to the material. */
+  colour: Point | null = null;
   private readonly a = new Vector3();
   private readonly b = new Vector3();
 
@@ -35,6 +43,7 @@ export class Solid {
     for (let k = 0; k < 4; k += 1) {
       this.normal.push(...normal);
       this.part.push(part, seed);
+      this.tint.push(...(this.colour ?? NO_COLOUR));
     }
     if (uv) this.uv.push(...uv);
     else {
@@ -53,6 +62,7 @@ export class Solid {
       this.normal.push(...normal);
       this.uv.push(point[0], point[2]);
       this.part.push(part, seed);
+      this.tint.push(...(this.colour ?? NO_COLOUR));
     }
     for (const [i, j, k] of faces) {
       const [p, q, r] = [points[i], points[j], points[k]];
@@ -99,6 +109,7 @@ export class Solid {
     geometry.setAttribute("normal", new BufferAttribute(new Float32Array(this.normal), 3));
     geometry.setAttribute("uv", new BufferAttribute(new Float32Array(this.uv), 2));
     geometry.setAttribute("aPart", new BufferAttribute(new Float32Array(this.part), 2));
+    geometry.setAttribute("aTint", new BufferAttribute(new Float32Array(this.tint), 3));
     geometry.setIndex(this.index);
     geometry.computeBoundingSphere();
     return geometry;

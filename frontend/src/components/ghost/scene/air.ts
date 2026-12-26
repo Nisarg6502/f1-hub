@@ -247,6 +247,8 @@ export function dress<M extends MeshStandardMaterial>(material: M, uniforms: Rec
     // Through cloud the sun is a direction light mostly comes from, not a disc
     // to see in a puddle. Lamps are only ever lit when that is not the light.
     swap("fragmentShader", "aomap_fragment", /* glsl */ `
+      // Shade is blue, but every lit wall across the street takes some of that out of it.
+      reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.05, 1.0, 0.90), uDay * (1.0 - smoothstep(0.5, 0.9, uCloud)));
       if (uLampsOn <= 0.0) reflectedLight.directSpecular *= 1.0 - 0.96 * smoothstep(0.6, 0.95, uCloud);
       ${parts.glint === undefined ? "" : `reflectedLight.directSpecular *= mix(${parts.glint.toFixed(2)}, 1.0, uWet);`}
       ${parts.shade ?? ""}`);
