@@ -9,7 +9,7 @@ import type { GhostPayload } from "./types";
 
 const PUBLIC = join(__dirname, "../../../public/ghost");
 interface Doing { rpm: number; throttle: number; brake: number; speed: number; aboard: number; behind: number; distance: number; leaving: number; slow: number }
-interface Engine { render(out: Float32Array, now: Doing): void; shift(way: number): void; jump(): void; become(spec: EngineSpec, seed: number): void }
+interface Engine { release: number; render(out: Float32Array, now: Doing): void; shift(way: number): void; jump(): void; become(spec: EngineSpec, seed: number): void }
 const { Engine } = createRequire(import.meta.url)(join(PUBLIC, "engine.js")) as { Engine: new (rate: number, spec: EngineSpec, seed: number) => Engine };
 
 const RATE = 48_000, BLOCK = 128;
@@ -122,6 +122,46 @@ describe.each(ENGINE_CHOICES.map(({ id, spec }) => [id, spec] as const))("the %s
     // And smoothly: a wobble at the page's own rate would put notes either side.
     const top = note * 1.28, main = strength(sound, top, 0.95);
     expect(strength(sound, top - 60, 0.95) / main).toBeLessThan(0.2);
+  });
+});
+
+describe("the turbo of a 2026 car", () => {
+  const { spec } = ENGINES["v6-2026"];
+  /** A foot coming off over a seventh of a second, as the page passes it on: sixty times a second. */
+  const lifting = (t: number) => { const now = Math.floor(t * 60) / 60; return now < 1 ? 1 : Math.max(0, 1 - (now - 1) * 7); };
+
+  it("lets go when the driver lifts, and only then", () => {
+    const engine = new Engine(RATE, spec, 1);
+    let most = 0, early = 0;
+    play(engine, 1.6, (t) => {
+      if (t < 1) early = Math.max(early, engine.release);
+      else most = Math.max(most, engine.release);
+      return flatOut(11_000, { throttle: lifting(t) });
+    });
+    expect(early).toBe(0);
+    expect(most).toBeGreaterThan(0.3);
+
+    // Cutting to a car that is already braking is not a lift.
+    const other = new Engine(RATE, spec, 1);
+    play(other, 1, () => flatOut(11_000));
+    other.jump();
+    let wrong = 0;
+    play(other, 0.5, () => { wrong = Math.max(wrong, other.release); return flatOut(9000, { throttle: 0, brake: 1 }); });
+    expect(wrong).toBe(0);
+  });
+
+  it.each([8000, 16_000, 22_050, 44_100, 96_000])("stays in hand at %i samples a second, as a headset in a call may ask for", (rate) => {
+    for (const { spec: any } of ENGINE_CHOICES) {
+      const engine = new Engine(rate, any, 2), block = new Float32Array(BLOCK);
+      let most = 0;
+      for (let i = 0; i < (rate * 4) / BLOCK; i += 1) {
+        const t = (i * BLOCK) / rate;
+        engine.render(block, flatOut(any.revs.high * (0.7 + 0.3 * Math.sin(t * 4)), { throttle: t % 0.8 < 0.4 ? 1 : 0, brake: t % 0.8 < 0.4 ? 0 : 1 }));
+        for (const v of block) most = Math.max(most, Number.isFinite(v) ? Math.abs(v) : Infinity);
+      }
+      // At 8 kHz it is a crude likeness and a little hot, but it is not running away.
+      expect(most).toBeLessThan(rate < 10_000 ? 2.5 : 1.6);
+    }
   });
 });
 

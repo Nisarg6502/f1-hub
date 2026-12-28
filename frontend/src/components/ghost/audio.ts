@@ -11,6 +11,7 @@
 import { isRaining } from "@/lib/ghost/conditions";
 import { ENGINES, revsOn, type EngineId } from "@/lib/ghost/engines";
 import { STREET_CIRCUITS } from "@/lib/ghost/road";
+import { seat } from "@/lib/ghost/voices";
 import type { Actor, GhostRuntime } from "./runtime";
 
 /** Change the number with the file, or a browser that has the old one keeps it. */
@@ -57,13 +58,17 @@ class Voice {
   private readonly tone: BiquadFilterNode;
   private readonly level: GainNode;
   private readonly pan: StereoPannerNode;
-  private id = "";
-  private engine: EngineId;
+  /** Whose engine it is, or nobody's. */
+  id: string | null = null;
+  /** Which engine, in whose car, the audio thread has been told to be. */
+  private told = "";
+  /** It is about to be somewhere else. */
+  private fresh = true;
+  private quiet = true;
   private gear = 0;
   private distance = -1;
 
   constructor(private readonly context: AudioContext, engine: EngineId, out: AudioNode) {
-    this.engine = engine;
     this.node = new AudioWorkletNode(context, "ghost-engine", {
       numberOfInputs: 0, outputChannelCount: [1], processorOptions: { spec: ENGINES[engine].spec, seed: 1 },
     });
@@ -80,10 +85,14 @@ class Voice {
   jump() {
     this.gear = 0;
     this.distance = -1;
-    this.node.port.postMessage({ jump: true });
+    this.fresh = true;
   }
 
   silence() {
+    if (this.quiet) return;
+    this.quiet = true;
+    this.jump();
+    this.id = null;
     this.level.gain.setTargetAtTime(0, this.context.currentTime, 0.05);
     // Once it has faded, it need not run at all.
     this.param("on").setTargetAtTime(0, this.context.currentTime + 0.2, 0.05);
@@ -104,15 +113,27 @@ class Voice {
     const { engine } = runtime.state;
     const { spec } = ENGINES[engine];
     const now = this.context.currentTime;
-    if (engine !== this.engine || actor.id !== this.id) {
-      this.engine = engine;
+    if (actor.id !== this.id) {
+      this.jump();
       this.id = actor.id;
-      this.gear = 0;
-      this.distance = -1;
-      this.node.port.postMessage({ spec, seed: seedOf(actor.team + actor.id), jump: true });
     }
     const dx = frame.x - view.x, dy = frame.y - view.y, dz = frame.z - view.z;
     const distance = Math.hypot(dx, dy, dz);
+    // One look does not say how fast it is going, and an engine that starts off
+    // thinking it is standing still swoops to the right note.
+    if (this.distance < 0 || dt <= 0) {
+      this.distance = distance;
+      return;
+    }
+    const leaving = (distance - this.distance) / dt;
+    this.distance = distance;
+    const tell = `${engine} ${actor.id}`;
+    if (this.fresh || tell !== this.told) {
+      this.node.port.postMessage({ ...(tell !== this.told ? { spec, seed: seedOf(actor.team + actor.id) } : {}), jump: this.fresh });
+      this.told = tell;
+      this.fresh = false;
+    }
+    this.quiet = false;
     if (this.gear > 0 && sample.gear !== this.gear) this.node.port.postMessage({ shift: Math.sign(sample.gear - this.gear) });
     this.gear = sample.gear;
 
@@ -130,9 +151,7 @@ class Voice {
     set("aboard", hero && view.close ? Math.max(0.25, Math.min(1, 1 - (distance - 1.5) / 11)) : 0);
     set("behind", behind);
     set("distance", distance);
-    // How fast it is going away, which is what changes the note.
-    set("leaving", this.distance < 0 || dt <= 0 ? 0 : (distance - this.distance) / dt);
-    this.distance = distance;
+    set("leaving", leaving);
     set("slow", runtime.pace);
 
     // Air takes the top off things a long way away.
@@ -164,9 +183,7 @@ export class GhostAudio {
   private cut = -1;
   private clock = 0;
   private muted = false;
-
-  /** `most` cars are heard at once: a phone has less to spare for it. */
-  constructor(private readonly most = 3) {}
+  private building = false;
 
   /** Call from a click. Safe to call again. */
   start() {
@@ -190,26 +207,30 @@ export class GhostAudio {
       this.cars.connect(this.master);
       this.tunnel = this.room(walls(context, 1.7, [11, 19, 31, 47]));
       this.street = this.room(walls(context, 0.5, [23, 41, 68]));
-      void this.build(context);
       this.wind = this.air("bandpass", 700, 0.5);
       this.tyres = this.air("bandpass", 1150, 3.5);
       this.rain = this.air("highpass", 2600, 0.3);
       this.limiter = limiter;
     }
+    void this.build(this.context);
     void this.context.resume();
     this.setMuted(this.muted);
   }
 
   /** The engines have to be fetched, once. Until they are here there is only the wind. */
   private async build(context: AudioContext) {
+    if (this.building || this.voices.length) return;
+    this.building = true;
     try {
       await context.audioWorklet.addModule(ENGINE_URL);
+      // A phone has less to spare for it.
+      const most = window.matchMedia("(pointer: coarse)").matches ? 2 : 3;
+      if (this.context === context) this.voices = Array.from({ length: most }, () => new Voice(context, "v6-2026", this.cars!));
     } catch {
-      // A browser without them. The laps are the same without the sound.
-      return;
+      // The connection dropped, or a browser without them. The laps are the same
+      // without the sound, and the next press of a button asks again.
     }
-    if (this.context !== context) return;
-    this.voices = Array.from({ length: this.most }, () => new Voice(context, "v6-2026", this.cars!));
+    this.building = false;
   }
 
   /** Somewhere for the cars to echo. Returns how much of it there is. */
@@ -318,7 +339,7 @@ export class GhostAudio {
     if (!this.context || this.context.state !== "running") return;
     // Sixty updates a second is plenty, whatever the screen runs at.
     this.clock += elapsed;
-    if (this.clock < 1 / 65) return;
+    if (this.clock < 1 / 90) return;
     const dt = this.clock;
     this.clock = 0;
 
@@ -328,7 +349,7 @@ export class GhostAudio {
       this.voices.forEach((voice) => voice.jump());
     }
     const { state } = runtime;
-    if (!state.playing || state.mode === "intro") {
+    if (!state.playing || state.mode === "intro" || this.muted) {
       this.voices.forEach((voice) => voice.silence());
       this.wind!.gain.gain.setTargetAtTime(0, now, 0.05);
       this.tyres!.gain.gain.setTargetAtTime(0, now, 0.05);
@@ -339,11 +360,12 @@ export class GhostAudio {
     const { view } = runtime;
     const away = (actor: Actor) =>
       (actor.frame.x - view.x) ** 2 + (actor.frame.y - view.y) ** 2 + (actor.frame.z - view.z) ** 2;
-    const others = runtime.onTrack().filter((actor) => actor !== hero).sort((a, b) => away(a) - away(b));
+    const cars = runtime.onTrack();
     const map = state.camera === "map" ? 0.3 : 1;
+    const seats = seat(cars.map((actor) => ({ id: actor.id, away: away(actor) })), this.voices.map(({ id }) => id));
     this.voices.forEach((voice, k) => {
-      const actor = k === 0 ? hero : others[k - 1];
-      if (actor) voice.update(actor, runtime, dt, k === 0 ? map : 0.5 * map);
+      const actor = cars.find(({ id }) => id === seats[k]);
+      if (actor) voice.update(actor, runtime, dt, actor === hero ? map : 0.5 * map);
       else voice.silence();
     });
 

@@ -587,7 +587,8 @@ export class GhostRuntime {
   /** On the approach the car is on rails, so everyone crosses the line together. */
   private placeOnApproach() {
     const { player } = this.target;
-    const speed = player.speedAt(0) / 3.6;
+    // The speed the car alongside comes down to the line at, to the centimetre.
+    const speed = player.inSpeed;
     const line = player.lateralAt(0);
     const i = this.road.indexAt(0);
     // Whichever side of the pole car has more road.
@@ -873,9 +874,13 @@ export class GhostRuntime {
     const back = this.road.pose(player.distanceAt(t - h), player.lateralAt(t - h), this.ahead);
     fx -= back.x; fy -= back.y; fz -= back.z;
     const here = this.road.pose(sample.s, sample.lat, this.scratch);
-    if (Math.hypot(fx, fy, fz) < 0.05) {
-      fx = here.tx; fy = here.ty; fz = here.tz;
-    }
+    // As it comes to a stop the two are in the same place, and say nothing. It
+    // goes by the road instead, more and more over its last length.
+    const apart = Math.hypot(fx, fy, fz), sure = Math.min(1, apart / AXLE_M);
+    const own = apart > 1e-6 ? sure / apart : 0;
+    fx = fx * own + here.tx * (1 - sure);
+    fy = fy * own + here.ty * (1 - sure);
+    fz = fz * own + here.tz * (1 - sure);
     const accel = (player.speedAt(t + 0.12) - player.speedAt(t - 0.12)) / 3.6 / 0.24;
     const bend = this.road.curvatureAt(sample.s + 2);
     this.write(frame, here, fx, fy, fz, bend, speed, accel);

@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { GhostRuntime } from "@/components/ghost/runtime";
 import { autopilot } from "./physics";
+import { emptyPose } from "./road";
 import type { GhostPayload } from "./types";
 
 const ROUNDS = join(__dirname, "../../../public/ghost/2026");
@@ -53,6 +54,38 @@ beforeAll(() => {
   (globalThis as { window?: unknown }).window ??= {};
 });
 
+/** Brake to a standstill part-way round, wait, and go again. */
+function driveWithStop(payload: GhostPayload, stop: number): GhostRuntime {
+  const runtime = new GhostRuntime(payload);
+  runtime.startDrive();
+  const world = { road: runtime.road, spec: runtime.spec, ratios: payload.gearRatios };
+  runtime.takeWheel(() => {
+    const input = autopilot(runtime.car!, world, runtime.ideal);
+    return runtime.t > stop && runtime.t < stop + 5 ? { steer: input.steer, throttle: 0, brake: 1 } : input;
+  });
+  for (let i = 0; i < 60 * 200 && runtime.state.mode !== "result"; i += 1) runtime.tick(FRAME);
+  return runtime;
+}
+
+describe("a lap you stopped on", () => {
+  it.each(["monaco", "madring", "albert_park"])("never replays you facing backwards at %s", (id) => {
+    const payload = rounds.find((round) => round.circuitId === id)!;
+    for (const stop of [12, 25.3, 41.7]) {
+      const runtime = driveWithStop(payload, stop);
+      expect(runtime.state.mode).toBe("result");
+      runtime.watch({ hero: "YOU", from: 0 });
+      let was = -1;
+      while (runtime.t < runtime.hero.player.seconds) {
+        runtime.tick(FRAME);
+        const { frame, sample } = runtime.hero, road = runtime.road.pose(sample.s, sample.lat, emptyPose());
+        expect(sample.s).toBeGreaterThanOrEqual(was - 1e-6);
+        was = sample.s;
+        expect(frame.fx * road.tx + frame.fz * road.tz, `${id}, stopped at ${stop} s, ${runtime.t.toFixed(2)} s in`).toBeGreaterThan(0.5);
+      }
+    }
+  });
+});
+
 describe.each(rounds.map((payload) => [payload.circuitId, payload] as const))("%s", (_, payload) => {
   it("turns every replayed car evenly", () => {
     const runtime = new GhostRuntime(payload);
@@ -67,6 +100,15 @@ describe.each(rounds.map((payload) => [payload.circuitId, payload] as const))("%
       expect(yaw.most, `${actor.id} jerks round at ${Math.round(yaw.at)} m`).toBeLessThan(0.6);
       expect(shake.most, `${actor.id} flicks its nose at ${Math.round(shake.at)} m`).toBeLessThan(0.05);
       expect(height.most, `${actor.id} jumps at ${Math.round(height.at)} m`).toBeLessThan(6);
+    }
+  });
+
+  it("brings you down to the line beside the pole car", () => {
+    const runtime = new GhostRuntime(payload);
+    runtime.startDrive();
+    for (let i = 0; i < 60; i += 1) {
+      runtime.tick(FRAME);
+      expect(Math.abs(runtime.hero.sample.s - runtime.pole.sample.s)).toBeLessThan(0.1);
     }
   });
 

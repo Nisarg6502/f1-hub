@@ -54,8 +54,11 @@ class Band {
     this.damp = 1;
   }
   tune(hertz, q, rate) {
-    this.f = 2 * Math.sin(Math.PI * Math.min(0.22, hertz / rate));
     this.damp = 1 / q;
+    // Past this it feeds itself, without end. A headset in a call runs at 16 kHz,
+    // where a hiss at 3.6 kHz would.
+    const most = 0.85 * (Math.sqrt(this.damp * this.damp + 4) - this.damp);
+    this.f = Math.min(most, 2 * Math.sin(Math.PI * Math.min(0.22, hertz / rate)));
   }
   run(x) {
     this.low += this.f * this.band;
@@ -168,9 +171,13 @@ class Engine {
       this.rpm = now.rpm;
       this.throttle = now.throttle;
     }
-    // A lift is heard: the turbo has nowhere to send what it is still pumping.
-    if (spec.turbo && this.throttle > 0.55 && now.throttle < 0.2) this.release = Math.min(1, this.spool);
-    this.throttle = now.throttle;
+    // A lift is heard: the turbo has nowhere to send what it is still pumping. A
+    // foot takes a tenth of a second or two to come off, so remember where it was.
+    this.throttle = this.jumping ? now.throttle : Math.max(now.throttle, this.throttle - (n * step) / 0.45);
+    if (spec.turbo && this.throttle > 0.55 && now.throttle < 0.2) {
+      this.release = Math.min(1, this.spool);
+      this.throttle = 0;
+    }
 
     const falls = pace(0.013, rate), climbs = pace(0.03, rate);
     const follow = pace(0.012, rate), drift = pace(0.05, rate), settle = pace(0.02, rate);
@@ -344,7 +351,14 @@ class Engine {
       let read = this.airAt - this.delay;
       if (read < 0) read += this.air.length;
       const i = Math.floor(read), u = read - i;
-      const got = this.air[i] * (1 - u) + this.air[(i + 1) % this.air.length] * u;
+      let got = this.air[i] * (1 - u) + this.air[(i + 1) % this.air.length] * u;
+      // Nothing should ever get here. If it does, silence is better than what it would be.
+      if (!(Math.abs(got) < 50)) {
+        this.air.fill(0);
+        this.dc = got = 0;
+        this.shade = 0;
+        this.become(spec, 1);
+      }
       this.airAt = (this.airAt + 1) % this.air.length;
       this.dc += (got - this.dc) * 0.0012;
       out[k] = (got - this.dc) * this.fade * spec.level;

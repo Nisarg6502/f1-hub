@@ -131,7 +131,7 @@ function Stage({ entry, runtime, around, art }: Loaded & { entry: GhostManifestE
   const [muted, setMuted] = useState(false);
   const [briefing, setBriefing] = useState(false);
   const [clean, setClean] = useState(false);
-  const audio = useMemo(() => new GhostAudio(touch ? 2 : 3), [touch]);
+  const audio = useMemo(() => new GhostAudio(), []);
   const controls = useMemo(() => new DriveControls(touch), [touch]);
   const saved = useRef(state.best);
 

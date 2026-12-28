@@ -67,6 +67,7 @@ import {
   wallMaterial,
 } from "./materials";
 import { moorBoats, parkCars, placePanels, placeScreens, Scoreboard } from "./clutter";
+import { buildCrossovers, findCrossovers, overAir } from "./crossover";
 import { planFlight } from "./flight";
 import { REFLECTED_MASK } from "./mirror";
 import { moodFor } from "./moods";
@@ -172,7 +173,8 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const surface = buildSurface(road, ideal, pole);
   const kerbs = buildKerbs(road, street);
   const verges = buildVerges(road);
-  const skirts = buildSkirts(road, ground);
+  const crossovers = findCrossovers(road, field);
+  const skirts = buildSkirts(road, ground, (i, side) => overAir(crossovers, road.count, i, side));
   const { faces: walls, tops } = buildBarriers(road, field);
   const cushions = buildCushions(road, field, pole);
   const slab = buildSlabSides(road);
@@ -203,7 +205,8 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   const water = map && buildWater(map, ground);
   const country = map && buildCountry(map, ground);
   const crowd = buildStands(stands, ground, random);
-  const bridges = map && buildBridges(map, road, ground);
+  const bridges = map && buildBridges(map, road, ground, crossovers);
+  const crossover = buildCrossovers(crossovers, road, ground);
   const rails = map && high && buildRails(map, ground);
   const wheels = map && buildWheels(map, ground);
   const covered = buildTunnels(tunnels, road);
@@ -274,6 +277,7 @@ function buildWorld(gl: WebGLRenderer, runtime: GhostRuntime, around: GhostWorld
   add(water?.pools, materials.pool, { catch: true });
   add(water?.banks, materials.bank, { catch: true });
   add(country, materials.country, {});
+  if (!crossover.empty) add(crossover.build(), materials.bit, { cast: true, catch: true, mirror: true });
   if (bridges && !bridges.empty) add(bridges.build(), materials.bit, { cast: true, catch: true, mirror: true });
   if (rails && !rails.empty) add(rails.build(), materials.bit, { catch: true });
   if (wheels && !wheels.frame.empty) {

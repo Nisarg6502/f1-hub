@@ -22,14 +22,18 @@ import { Droplets, Rain, Sparks } from "./weather";
 import World, { type Quality, type WorldData } from "./world";
 
 /** Has a frame drawn in step with the screen, and timed by it. */
-function Beat() {
+function Beat({ settled }: { settled: boolean }) {
   const advance = useThree((state) => state.advance);
+  const judging = useRef(settled);
+  useEffect(() => {
+    judging.current = settled;
+  }, [settled]);
   useEffect(() => {
     const pacer = new Pacer();
     let request = 0, elapsed = 0;
     const beat = (now: number) => {
       request = requestAnimationFrame(beat);
-      const dt = pacer.next(now);
+      const dt = pacer.next(now, judging.current);
       if (dt === null) return;
       elapsed += dt;
       advance(elapsed);
@@ -237,7 +241,7 @@ export default function GhostCanvas({
       {/* Loading is slow on any machine, and says nothing about how it will run. */}
       {shown && <PerformanceMonitor onDecline={() => setStrain((value) => Math.min(3, value + 1))} flipflops={4} bounds={() => [50, 100]} />}
       {!warm && <Hold />}
-      <Beat />
+      <Beat settled={shown} />
       <Clock runtime={runtime} />
       <Drawn runtime={runtime} />
       <World runtime={runtime} around={around} art={art} quality={wanted} onReady={ready} />

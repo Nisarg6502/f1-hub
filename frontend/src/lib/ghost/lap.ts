@@ -52,11 +52,13 @@ const DRIFT_S = 0.6;
  * five samples a second, and anything less shows as a twitch at each of them.
  */
 class Curve {
-  private readonly bend: Float64Array;
+  /** How fast the value is changing at each point. */
+  private readonly slope: Float64Array;
 
-  constructor(private readonly at: Float64Array, private readonly value: Float64Array) {
+  /** `onward`: it never goes back, so nor may anything between two points. */
+  constructor(private readonly at: Float64Array, private readonly value: Float64Array, onward = false) {
     const n = at.length;
-    this.bend = new Float64Array(n);
+    const bend = new Float64Array(n);
     // The usual sweep down and back up for a tridiagonal system.
     const upper = new Float64Array(n);
     for (let i = 1; i < n - 1; i += 1) {
@@ -65,9 +67,21 @@ class Curve {
       const pivot = share * upper[i - 1] + 2;
       upper[i] = (share - 1) / pivot;
       const slopes = (value[i + 1] - value[i]) / after - (value[i] - value[i - 1]) / before;
-      this.bend[i] = ((6 * slopes) / (before + after) - share * this.bend[i - 1]) / pivot;
+      bend[i] = ((6 * slopes) / (before + after) - share * bend[i - 1]) / pivot;
     }
-    for (let i = n - 2; i >= 0; i -= 1) this.bend[i] = upper[i] * this.bend[i + 1] + this.bend[i];
+    for (let i = n - 2; i >= 0; i -= 1) bend[i] = upper[i] * bend[i + 1] + bend[i];
+    this.slope = Float64Array.from({ length: n }, (_, i) => {
+      const k = Math.min(i, n - 2), h = at[k + 1] - at[k], whole = (value[k + 1] - value[k]) / h;
+      return i === k ? whole - (h * (2 * bend[k] + bend[k + 1])) / 6 : whole + (h * (bend[k] + 2 * bend[k + 1])) / 6;
+    });
+    if (!onward) return;
+    // A car that stops makes the curve ripple through where it stood, a hand's
+    // breadth back and forth. This much slope and no more keeps it going one way.
+    for (let i = 0; i < n; i += 1) {
+      const before = i > 0 ? (value[i] - value[i - 1]) / (at[i] - at[i - 1]) : Infinity;
+      const after = i < n - 1 ? (value[i + 1] - value[i]) / (at[i + 1] - at[i]) : Infinity;
+      this.slope[i] = Math.max(0, Math.min(this.slope[i], 3 * Math.max(0, Math.min(before, after))));
+    }
   }
 
   private segment(t: number): number {
@@ -81,17 +95,15 @@ class Curve {
   }
 
   valueAt(t: number): number {
-    const i = this.segment(t), h = this.at[i + 1] - this.at[i];
-    const a = (this.at[i + 1] - t) / h, b = 1 - a;
-    return a * this.value[i] + b * this.value[i + 1]
-      + (((a * a * a - a) * this.bend[i] + (b * b * b - b) * this.bend[i + 1]) * h * h) / 6;
+    const i = this.segment(t), h = this.at[i + 1] - this.at[i], u = (t - this.at[i]) / h, v = 1 - u;
+    return (1 + 2 * u) * v * v * this.value[i] + u * v * v * h * this.slope[i]
+      + (3 - 2 * u) * u * u * this.value[i + 1] - u * u * v * h * this.slope[i + 1];
   }
 
   slopeAt(t: number): number {
-    const i = this.segment(t), h = this.at[i + 1] - this.at[i];
-    const a = (this.at[i + 1] - t) / h, b = 1 - a;
-    return (this.value[i + 1] - this.value[i]) / h
-      + (((3 * b * b - 1) * this.bend[i + 1] - (3 * a * a - 1) * this.bend[i]) * h) / 6;
+    const i = this.segment(t), h = this.at[i + 1] - this.at[i], u = (t - this.at[i]) / h, v = 1 - u;
+    return (6 * u * v * (this.value[i + 1] - this.value[i])) / h
+      + v * (v - 2 * u) * this.slope[i] + u * (u - 2 * v) * this.slope[i + 1];
   }
 }
 
@@ -106,6 +118,8 @@ function unround(stored: Float64Array): Float64Array {
       out[i] = Math.max(stored[i] - S_ROUNDING, Math.min(stored[i] + S_ROUNDING, fitted));
     }
   }
+  // Standing still, what is left of the rounding must not have it creep back.
+  for (let i = 1; i < out.length; i += 1) if (stored[i] >= stored[i - 1]) out[i] = Math.max(out[i], out[i - 1]);
   return out;
 }
 
@@ -118,7 +132,7 @@ export class LapPlayer {
   private readonly v: Float32Array;
   private readonly gears: readonly (readonly [number, number])[];
   /** m/s over the line, at the start of the lap and at the end of it. */
-  private readonly inSpeed: number;
+  readonly inSpeed: number;
   private readonly outSpeed: number;
 
   constructor(
@@ -138,7 +152,7 @@ export class LapPlayer {
     const kept = Array.from({ length: this.count }, (_, i) => i)
       .filter((i) => i !== last - 1 || last < 3 || this.seconds - i * dt > dt * 0.5);
     const at = Float64Array.from(kept, (i) => this.timeOf(i));
-    this.along = new Curve(at, unround(Float64Array.from(kept, (i) => lap.s_dm[i] / 10)));
+    this.along = new Curve(at, unround(Float64Array.from(kept, (i) => lap.s_dm[i] / 10)), true);
     this.across = new Curve(at, Float64Array.from(kept, (i) => lap.lat_cm[i] / 100));
     this.inSpeed = Math.max(1, this.along.slopeAt(0));
     this.outSpeed = Math.max(1, this.along.slopeAt(this.seconds));

@@ -1,10 +1,14 @@
 "use client";
 
+import { useRef } from "react";
 import { AudioLines, ChevronDown } from "lucide-react";
 
 import { ENGINE_CHOICES, ENGINES, engineOf, type EngineId } from "@/lib/ghost/engines";
 import type { GhostRuntime } from "../runtime";
 import { PANEL, useGhost } from "./shared";
+
+/** What a list does something with. Everything else is for the page behind it. */
+const LIST_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space", "Enter"]);
 
 /**
  * Which generation's engine to hear the lap with.
@@ -17,6 +21,7 @@ export function EnginePicker({ runtime, plain = false, className = "" }: {
 }) {
   const { engine } = useGhost(runtime);
   const real = engineOf(runtime.payload.season);
+  const pointed = useRef(false);
   return (
     <span
       title="Choose which engine to hear"
@@ -30,9 +35,18 @@ export function EnginePicker({ runtime, plain = false, className = "" }: {
       <select
         aria-label="Engine sound"
         value={engine}
-        onChange={(event) => runtime.set({ engine: event.target.value as EngineId })}
+        onPointerDown={() => { pointed.current = true; }}
+        onChange={(event) => {
+          runtime.set({ engine: event.target.value as EngineId });
+          // Picked with a mouse or a thumb, it is done with, and the keys go back to the lap.
+          if (pointed.current) event.target.blur();
+          pointed.current = false;
+        }}
         // The arrow keys choose from the list here. Elsewhere they wind the lap.
-        onKeyDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          pointed.current = false;
+          if (LIST_KEYS.has(event.code)) event.stopPropagation();
+        }}
         className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0"
       >
         {ENGINE_CHOICES.map(({ id, name }) => (

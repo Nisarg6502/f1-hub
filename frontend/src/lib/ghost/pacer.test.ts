@@ -64,6 +64,13 @@ describe("drawing in step with the screen", () => {
     expect(changes / gaps.length).toBeLessThan(0.05);
   });
 
+  it("does not hold the loading of a circuit against the machine", () => {
+    const pacer = new Pacer();
+    let now = 0;
+    for (let i = 0; i < 400; i += 1) pacer.next(now += i % 3 ? 7 : 21, false);
+    expect(pacer.every).toBe(1);
+  });
+
   it("moves the lap on by exactly the time that has passed", () => {
     const { moved } = run(new Pacer(), 144, 10, (frame) => (frame % 5 ? 6 : 12));
     expect(moved).toBeGreaterThan(9.95);

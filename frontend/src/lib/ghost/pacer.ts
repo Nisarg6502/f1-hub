@@ -34,8 +34,9 @@ export class Pacer {
   /**
    * Call at each refresh with the screen's own time for it, in milliseconds.
    * Returns the seconds to move everything on by, or null to sit this one out.
+   * While things are still loading, `judging` is false: that is slow on any machine.
    */
-  next(now: number): number | null {
+  next(now: number, judging = true): number | null {
     if (this.last !== null && now > this.last) this.measure(now - this.last);
     this.last = now;
     if (this.drawn === null) {
@@ -46,7 +47,7 @@ export class Pacer {
     if (since <= 0) return null;
     if (this.refresh && since < (this.every - 0.5) * this.refresh) return null;
     this.drawn = now;
-    this.judge(since);
+    if (judging) this.judge(since);
     return Math.min(LONGEST, since / 1000);
   }
 
