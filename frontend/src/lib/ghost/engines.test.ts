@@ -127,16 +127,17 @@ describe.each(ENGINE_CHOICES.map(({ id, spec }) => [id, spec] as const))("the %s
 
 describe("the turbo of a 2026 car", () => {
   const { spec } = ENGINES["v6-2026"];
-  /** A foot coming off over a seventh of a second, as the page passes it on: sixty times a second. */
-  const lifting = (t: number) => { const now = Math.floor(t * 60) / 60; return now < 1 ? 1 : Math.max(0, 1 - (now - 1) * 7); };
+  /** A foot coming off, as the page passes it on: sixty times a second. */
+  const lifting = (t: number, takes: number) => { const now = Math.floor(t * 60) / 60; return now < 1 ? 1 : Math.max(0, 1 - (now - 1) / takes); };
 
-  it("lets go when the driver lifts, and only then", () => {
+  // A seventh of a second is a foot. Half of one is a foot seen five times a second.
+  it.each([0.02, 0.14, 0.3, 0.5])("lets go when the driver lifts over %f s, and only then", (takes) => {
     const engine = new Engine(RATE, spec, 1);
     let most = 0, early = 0;
     play(engine, 1.6, (t) => {
       if (t < 1) early = Math.max(early, engine.release);
       else most = Math.max(most, engine.release);
-      return flatOut(11_000, { throttle: lifting(t) });
+      return flatOut(11_000, { throttle: lifting(t, takes) });
     });
     expect(early).toBe(0);
     expect(most).toBeGreaterThan(0.3);

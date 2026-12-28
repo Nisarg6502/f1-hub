@@ -10,7 +10,9 @@ import { Solid, type Point } from "./solids";
 const APART_M = 200;
 const HEADROOM_M = 2.5;
 const DECK_M = 1.2;
-const PARAPET_M = 0.95;
+/** Taller than the steel barrier, and this far in front of it, so there is only ever one of them to see. */
+const PARAPET_M = 1.12;
+const INSIDE_M = -0.08;
 const REACH_M = 70;
 
 export interface Crossover {
@@ -88,8 +90,8 @@ export function buildCrossovers(crossovers: readonly Crossover[], road: Road, gr
         const strip = (b0: number, y0: number, b1: number, y1: number) =>
           out.quad(at(k, side, b0, y0), at(k + 1, side, b0, y0), at(k + 1, side, b1, y1), at(k, side, b1, y1), BIT.concrete, 0.2,
             [k * road.spacing, y0, (k + 1) * road.spacing, y0, (k + 1) * road.spacing, y1 + 0.01, k * road.spacing, y1 + 0.01]);
-        strip(0, -0.1, 0, PARAPET_M);
-        strip(0, PARAPET_M, 0.36, PARAPET_M);
+        strip(INSIDE_M, -0.1, INSIDE_M, PARAPET_M);
+        strip(INSIDE_M, PARAPET_M, 0.36, PARAPET_M);
         strip(0.36, PARAPET_M, 0.36, -DECK_M);
       }
     });

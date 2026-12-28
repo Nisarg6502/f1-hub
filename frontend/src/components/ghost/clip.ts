@@ -105,7 +105,7 @@ export function recordClip(runtime: GhostRuntime, options: {
     pen.fillText(credit, size * 1.4, paper.height - size * 1.3);
 
     if (!recorder) {
-      const stream = paper.captureStream(60);
+      const stream = paper.captureStream();
       if (options.sound) stream.addTrack(options.sound);
       try {
         recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 9_000_000 });

@@ -172,8 +172,9 @@ class Engine {
       this.throttle = now.throttle;
     }
     // A lift is heard: the turbo has nowhere to send what it is still pumping. A
-    // foot takes a tenth of a second or two to come off, so remember where it was.
-    this.throttle = this.jumping ? now.throttle : Math.max(now.throttle, this.throttle - (n * step) / 0.45);
+    // foot takes a tenth of a second to come off, and one seen five times a
+    // second takes up to six, so remember where it was.
+    this.throttle = this.jumping ? now.throttle : Math.max(now.throttle, this.throttle - ((n * step) / 1.3) * this.slow);
     if (spec.turbo && this.throttle > 0.55 && now.throttle < 0.2) {
       this.release = Math.min(1, this.spool);
       this.throttle = 0;

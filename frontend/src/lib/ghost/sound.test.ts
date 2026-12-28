@@ -33,9 +33,14 @@ const node = () => new Proxy({}, {
   set: (kept: Record<string, unknown>, key: string, value) => { kept[key] = value; return true; },
 });
 let reachable = true;
+/** Chrome's own habit: an address that failed once fails for good. */
+let refused = new Set<string>();
 class FakeContext {
   state = "running"; currentTime = 0; sampleRate = 8000; destination = {};
-  audioWorklet = { addModule: async () => { if (!reachable) throw new Error("offline"); } };
+  audioWorklet = { addModule: async (url: string) => {
+    if (!reachable) refused.add(url);
+    if (refused.has(url)) throw new Error("offline");
+  } };
   createBuffer(_: number, length: number) { const data = new Float32Array(length); return { getChannelData: () => data }; }
   createGain = node; createBiquadFilter = node; createStereoPanner = node; createConvolver = node; createBufferSource = node; createDynamicsCompressor = node; createOscillator = node;
   async resume() {}
@@ -45,6 +50,7 @@ class FakeContext {
 beforeEach(() => {
   engines.length = 0;
   reachable = true;
+  refused = new Set();
   vi.stubGlobal("window", { AudioContext: FakeContext, matchMedia: () => ({ matches: false }) });
   vi.stubGlobal("AudioWorkletNode", FakeEngine);
 });
@@ -105,6 +111,17 @@ describe("the page's sound", () => {
     runtime.set({ engine: "v10" });
     frame();
     engines.forEach(({ told }, i) => expect(told.slice(before[i])).toEqual([expect.objectContaining({ spec: expect.anything(), jump: false })]));
+  });
+
+  it("keeps up while the timeline is dragged a jump at a time, as it is with reduced motion", async () => {
+    const { runtime, frame } = await page();
+    while (runtime.t < 3) frame();
+    const heard = new Set<number>();
+    for (let i = 0; i < 60; i += 1) {
+      runtime.seek(10 + i * 0.4);
+      frame(() => { heard.add(Math.round(engines[0].get("rpm"))); });
+    }
+    expect(heard.size).toBeGreaterThan(40);
   });
 
   it("rests while it is muted or paused, and comes back", async () => {

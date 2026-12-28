@@ -119,6 +119,11 @@ class Voice {
     }
     const dx = frame.x - view.x, dy = frame.y - view.y, dz = frame.z - view.z;
     const distance = Math.hypot(dx, dy, dz);
+    const set = (name: string, value: number) => { this.param(name).setValueAtTime(value, now); };
+    set("rpm", revsOn(spec, sample.rpm));
+    set("throttle", sample.throttle / 100);
+    set("brake", sample.braking ? 1 : 0);
+    set("speed", sample.speed / 3.6);
     // One look does not say how fast it is going, and an engine that starts off
     // thinking it is standing still swoops to the right note.
     if (this.distance < 0 || dt <= 0) {
@@ -140,14 +145,9 @@ class Voice {
     const hero = actor === runtime.hero;
     // The exhaust points backwards, so it is loudest once the car has gone by.
     const behind = distance > 0.5 ? (dx * frame.fx + dy * frame.fy + dz * frame.fz) / distance : 1;
-    const set = (name: string, value: number) => { this.param(name).setValueAtTime(value, now); };
     const on = this.param("on");
     on.cancelScheduledValues(now);
     on.setValueAtTime(1, now);
-    set("rpm", revsOn(spec, sample.rpm));
-    set("throttle", sample.throttle / 100);
-    set("brake", sample.braking ? 1 : 0);
-    set("speed", sample.speed / 3.6);
     set("aboard", hero && view.close ? Math.max(0.25, Math.min(1, 1 - (distance - 1.5) / 11)) : 0);
     set("behind", behind);
     set("distance", distance);
@@ -184,6 +184,7 @@ export class GhostAudio {
   private clock = 0;
   private muted = false;
   private building = false;
+  private tries = 0;
 
   /** Call from a click. Safe to call again. */
   start() {
@@ -222,13 +223,15 @@ export class GhostAudio {
     if (this.building || this.voices.length) return;
     this.building = true;
     try {
-      await context.audioWorklet.addModule(ENGINE_URL);
+      // A browser that could not fetch it once will not try that address again.
+      await context.audioWorklet.addModule(this.tries > 0 ? `${ENGINE_URL}&try=${this.tries}` : ENGINE_URL);
       // A phone has less to spare for it.
       const most = window.matchMedia("(pointer: coarse)").matches ? 2 : 3;
       if (this.context === context) this.voices = Array.from({ length: most }, () => new Voice(context, "v6-2026", this.cars!));
     } catch {
       // The connection dropped, or a browser without them. The laps are the same
       // without the sound, and the next press of a button asks again.
+      this.tries += 1;
     }
     this.building = false;
   }
