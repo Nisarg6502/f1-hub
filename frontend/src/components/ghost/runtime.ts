@@ -140,6 +140,14 @@ const emptyFrame = (): CarFrame => ({
   front: 0, rear: 0,
 });
 
+/** From the middle of a car to either axle, metres. */
+const AXLE_M = 1.7;
+/** Nothing that heavy changes direction in less time than this, seconds. */
+const SETTLE_S = 0.1;
+/** How quickly it comes round, per second. Most of it is over in a quarter of one. */
+const SWING_RATE = 15;
+/** The short way round from one heading to another. */
+const turnFrom = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 /** Seconds a car rolls on for after the line, at the most. */
 const AFTER = 12;
 
@@ -208,6 +216,10 @@ export class GhostRuntime {
 
   car: DriveState | null = null;
   private before: DriveState | null = null;
+  /** How far the driven car still has to swing round to where a barrier turned it, and a step ago. */
+  private swing = 0;
+  private swung = 0;
+  private swinging = 0;
   private leftover = 0;
   private recorder: LapRecorder | null = null;
   private world: DriveWorld;
@@ -595,6 +607,7 @@ export class GhostRuntime {
     car.throttle = 1;
     this.car = car;
     this.before = { ...car };
+    this.swing = this.swung = this.swinging = 0;
   }
 
   /** Back on the road, pointing the right way, clock still running. */
@@ -607,6 +620,7 @@ export class GhostRuntime {
     settleGear(placed, this.payload.gearRatios);
     this.car = placed;
     this.before = { ...placed };
+    this.swing = this.swung = this.swinging = 0;
     this.wrongWay = 0;
     this.trailCount = 0;
     this.cut += 1;
@@ -667,7 +681,13 @@ export class GhostRuntime {
     this.before = { ...car };
     this.applied = this.assisted(car);
     const from = car.progress;
+    const facing = car.heading;
     step(car, this.applied, this.world, STEP);
+    this.swung = this.swing;
+    // A barrier turns it to face down the road at once. It is seen to come round.
+    if (car.impact > 0) this.swing += turnFrom(car.heading, facing);
+    this.swinging -= (2 * this.swinging + this.swing * SWING_RATE) * SWING_RATE * STEP;
+    this.swing += this.swinging * STEP;
     const start = this.t;
     this.t += STEP;
     const { length } = this.road;
@@ -839,17 +859,19 @@ export class GhostRuntime {
     const { player, sample, frame } = actor;
     const t = this.clock;
     player.sample(t, sample);
+    const speed = sample.speed / 3.6;
+    // Both axles are on the line it drove, so it points from one to the other.
+    // At speed, over a little longer than that: the road is known to 10 cm, and
+    // at 300 km/h that much unevenness would have it shaking its head.
+    const h = Math.max(AXLE_M / Math.max(6, speed), SETTLE_S);
+    const front = this.road.pose(player.distanceAt(t + h), player.lateralAt(t + h), this.ahead);
+    let fx = front.x, fy = front.y, fz = front.z;
+    const back = this.road.pose(player.distanceAt(t - h), player.lateralAt(t - h), this.ahead);
+    fx -= back.x; fy -= back.y; fz -= back.z;
     const here = this.road.pose(sample.s, sample.lat, this.scratch);
-    const h = 0.05;
-    const next = this.road.pose(player.distanceAt(t + h), player.lateralAt(t + h), this.ahead);
-    let fx = next.x - here.x, fy = next.y - here.y, fz = next.z - here.z;
-    const length = Math.hypot(fx, fy, fz);
-    if (length > 0.05) {
-      fx /= length; fy /= length; fz /= length;
-    } else {
+    if (Math.hypot(fx, fy, fz) < 0.05) {
       fx = here.tx; fy = here.ty; fz = here.tz;
     }
-    const speed = sample.speed / 3.6;
     const accel = (player.speedAt(t + 0.12) - player.speedAt(t - 0.12)) / 3.6 / 0.24;
     const bend = this.road.curvatureAt(sample.s + 2);
     this.write(frame, here, fx, fy, fz, bend, speed, accel);
@@ -880,7 +902,8 @@ export class GhostRuntime {
     here.x = lerp(before.x, car.x);
     here.y = lerp(before.y, car.y);
     here.z = lerp(before.z, car.z);
-    const heading = lerp(before.heading, car.heading);
+    const was = before.heading + this.swung;
+    const heading = was + turnFrom(was, car.heading + this.swing) * blend;
     const fx = Math.cos(heading), fz = Math.sin(heading);
     // Climb with the road, whichever way the nose is pointing.
     const slope = here.ty * (fx * here.tx + fz * here.tz) + here.ry * (fx * here.rx + fz * here.rz);

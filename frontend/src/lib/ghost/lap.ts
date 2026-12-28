@@ -35,14 +35,86 @@ export const emptySample = (): LapSample => ({
 });
 
 const MAX_RPM = 12_400;
+/** Distances are stored in decimetres, so the real one is within this of it, metres. */
+const S_ROUNDING = 0.05;
+/** Seconds a car goes on drifting across the road once its lap is over. */
+const DRIFT_S = 0.6;
+
+/**
+ * A smooth curve through points that need not be evenly spaced in time.
+ *
+ * The natural cubic spline: not only the value but how fast it changes, and how
+ * fast that does, run on from one stored sample to the next. There are only
+ * five samples a second, and anything less shows as a twitch at each of them.
+ */
+class Curve {
+  private readonly bend: Float64Array;
+
+  constructor(private readonly at: Float64Array, private readonly value: Float64Array) {
+    const n = at.length;
+    this.bend = new Float64Array(n);
+    // The usual sweep down and back up for a tridiagonal system.
+    const upper = new Float64Array(n);
+    for (let i = 1; i < n - 1; i += 1) {
+      const before = at[i] - at[i - 1], after = at[i + 1] - at[i];
+      const share = before / (before + after);
+      const pivot = share * upper[i - 1] + 2;
+      upper[i] = (share - 1) / pivot;
+      const slopes = (value[i + 1] - value[i]) / after - (value[i] - value[i - 1]) / before;
+      this.bend[i] = ((6 * slopes) / (before + after) - share * this.bend[i - 1]) / pivot;
+    }
+    for (let i = n - 2; i >= 0; i -= 1) this.bend[i] = upper[i] * this.bend[i + 1] + this.bend[i];
+  }
+
+  private segment(t: number): number {
+    let lo = 0, hi = this.at.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (this.at[mid] <= t) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  valueAt(t: number): number {
+    const i = this.segment(t), h = this.at[i + 1] - this.at[i];
+    const a = (this.at[i + 1] - t) / h, b = 1 - a;
+    return a * this.value[i] + b * this.value[i + 1]
+      + (((a * a * a - a) * this.bend[i] + (b * b * b - b) * this.bend[i + 1]) * h * h) / 6;
+  }
+
+  slopeAt(t: number): number {
+    const i = this.segment(t), h = this.at[i + 1] - this.at[i];
+    const a = (this.at[i + 1] - t) / h, b = 1 - a;
+    return (this.value[i + 1] - this.value[i]) / h
+      + (((3 * b * b - 1) * this.bend[i + 1] - (3 * a * a - 1) * this.bend[i]) * h) / 6;
+  }
+}
+
+/** The smoothest run of distances that would still have been rounded to these. */
+function unround(stored: Float64Array): Float64Array {
+  let out = Float64Array.from(stored);
+  for (let pass = 0; pass < 12; pass += 1) {
+    const from = out;
+    out = Float64Array.from(from);
+    for (let i = 2; i < stored.length - 3; i += 1) {
+      const fitted = (-3 * (from[i - 2] + from[i + 2]) + 12 * (from[i - 1] + from[i + 1]) + 17 * from[i]) / 35;
+      out[i] = Math.max(stored[i] - S_ROUNDING, Math.min(stored[i] + S_ROUNDING, fitted));
+    }
+  }
+  return out;
+}
 
 export class LapPlayer {
   readonly seconds: number;
   readonly count: number;
   private readonly dt: number;
-  private readonly s: Float32Array;
-  private readonly lat: Float32Array;
+  private readonly along: Curve;
+  private readonly across: Curve;
   private readonly v: Float32Array;
+  /** m/s over the line, at the start of the lap and at the end of it. */
+  private readonly inSpeed: number;
+  private readonly outSpeed: number;
 
   constructor(
     readonly lap: GhostLap,
@@ -53,9 +125,18 @@ export class LapPlayer {
     this.dt = dt;
     this.seconds = lap.seconds;
     this.count = lap.s_dm.length;
-    this.s = Float32Array.from(lap.s_dm, (value) => value / 10);
-    this.lat = Float32Array.from(lap.lat_cm, (value) => value / 100);
     this.v = Float32Array.from(lap.v);
+    // The last sample sits on the lap time, off the grid. Where it falls right
+    // after the one before, a few centimetres of rounding between the two would
+    // be metres a second, so that one goes.
+    const last = this.count - 1;
+    const kept = Array.from({ length: this.count }, (_, i) => i)
+      .filter((i) => i !== last - 1 || last < 3 || this.seconds - i * dt > dt * 0.5);
+    const at = Float64Array.from(kept, (i) => this.timeOf(i));
+    this.along = new Curve(at, unround(Float64Array.from(kept, (i) => lap.s_dm[i] / 10)));
+    this.across = new Curve(at, Float64Array.from(kept, (i) => lap.lat_cm[i] / 100));
+    this.inSpeed = Math.max(1, this.along.slopeAt(0));
+    this.outSpeed = Math.max(1, this.along.slopeAt(this.seconds));
   }
 
   /** Time of stored sample `i`. The last one sits on the lap time, off the grid. */
@@ -76,34 +157,9 @@ export class LapPlayer {
    * appearing and vanishing on it.
    */
   distanceAt(t: number): number {
-    if (t <= 0) return (this.v[0] / 3.6) * t;
-    if (t >= this.seconds) {
-      return this.length + (this.v[this.count - 1] / 3.6) * (t - this.seconds);
-    }
-    const i = this.segmentAt(t);
-    const t0 = this.timeOf(i);
-    const t1 = this.timeOf(i + 1);
-    const h = t1 - t0;
-    const u = (t - t0) / h;
-    const s0 = this.s[i];
-    const s1 = this.s[i + 1];
-    // Cubic Hermite through the stored distances, using neighbouring slopes.
-    // Linear interpolation would hold the speed constant for a fifth of a
-    // second at a time, and the eye reads that as a stutter in the chase view.
-    const slope = (s1 - s0) / h;
-    const before = i > 0 ? (s0 - this.s[i - 1]) / (t0 - this.timeOf(i - 1)) : slope;
-    const after =
-      i + 2 < this.count ? (this.s[i + 2] - s1) / (this.timeOf(i + 2) - t1) : slope;
-    const m0 = Math.min((before + slope) / 2, 3 * slope) * h;
-    const m1 = Math.min((after + slope) / 2, 3 * slope) * h;
-    const u2 = u * u;
-    const u3 = u2 * u;
-    return (
-      (2 * u3 - 3 * u2 + 1) * s0 +
-      (u3 - 2 * u2 + u) * m0 +
-      (-2 * u3 + 3 * u2) * s1 +
-      (u3 - u2) * m1
-    );
+    if (t <= 0) return this.inSpeed * t;
+    if (t >= this.seconds) return this.length + this.outSpeed * (t - this.seconds);
+    return this.along.valueAt(t);
   }
 
   private channel(values: ArrayLike<number>, t: number): number {
@@ -116,23 +172,12 @@ export class LapPlayer {
   }
 
   lateralAt(t: number): number {
-    if (t <= 0 || t >= this.seconds) return this.channel(this.lat, t);
-    const i = this.segmentAt(t);
-    const t0 = this.timeOf(i);
-    const u = (t - t0) / (this.timeOf(i + 1) - t0);
-    // Catmull-Rom, for the same reason as the distance: a kink in the line at
-    // every stored sample is visible from behind the car.
-    const p0 = this.lat[Math.max(0, i - 1)];
-    const p1 = this.lat[i];
-    const p2 = this.lat[i + 1];
-    const p3 = this.lat[Math.min(this.count - 1, i + 2)];
-    return (
-      0.5 *
-      (2 * p1 +
-        (p2 - p0) * u +
-        (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u +
-        (3 * p1 - p0 - 3 * p2 + p3) * u * u * u)
-    );
+    // Outside the lap it carries on across the road the way it was going, and settles.
+    const drift = (from: number, for_: number) =>
+      this.across.valueAt(from) + this.across.slopeAt(from) * Math.sign(for_) * DRIFT_S * (1 - Math.exp(-Math.abs(for_) / DRIFT_S));
+    if (t <= 0) return drift(0, t);
+    if (t >= this.seconds) return drift(this.seconds, t - this.seconds);
+    return this.across.valueAt(t);
   }
 
   speedAt(t: number): number {
@@ -182,24 +227,13 @@ export class LapPlayer {
 
   /** When this car was `s` metres past the line. The inverse of `distanceAt`. */
   timeAt(s: number): number {
-    if (s <= 0) return s / Math.max(1, this.v[0] / 3.6);
-    if (s >= this.length) {
-      return this.seconds + (s - this.length) / Math.max(1, this.v[this.count - 1] / 3.6);
-    }
-    let lo = 0;
-    let hi = this.count - 1;
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (this.s[mid] <= s) lo = mid;
-      else hi = mid;
-    }
-    // Two bisection-ish refinements on the smooth curve: the stored samples are
-    // up to 19 m apart, and a gap in thousandths needs better than that.
-    let a = this.timeOf(lo);
-    let b = this.timeOf(hi);
-    for (let k = 0; k < 18; k += 1) {
+    if (s <= 0) return s / this.inSpeed;
+    if (s >= this.length) return this.seconds + (s - this.length) / this.outSpeed;
+    let a = 0;
+    let b = this.seconds;
+    for (let k = 0; k < 26; k += 1) {
       const mid = (a + b) / 2;
-      if (this.distanceAt(mid) < s) a = mid;
+      if (this.along.valueAt(mid) < s) a = mid;
       else b = mid;
     }
     return (a + b) / 2;
