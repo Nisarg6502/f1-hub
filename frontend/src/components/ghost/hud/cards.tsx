@@ -9,6 +9,7 @@ import { formatLap } from "@/lib/ghost/lap";
 import { outlinePath, speedPaths } from "@/lib/ghost/speed-color";
 import type { GhostLap, GhostManifestEntry } from "@/lib/ghost/types";
 import type { GhostRuntime } from "../runtime";
+import { EnginePicker } from "./engine-picker";
 import { MainButton, QuietButton, Toggle, useDismiss, useGhost } from "./shared";
 
 /** The circuit drawing itself while the 3D world is built. */
@@ -108,8 +109,8 @@ export function TitleCard({
       >
         <ArrowLeft size={18} />All laps
       </Link>
-      <div className="w-full max-w-[860px] px-5 pb-[max(28px,env(safe-area-inset-bottom))] sm:px-10 sm:pb-12 short:pb-5">
-        <h1 className="anim-rise font-headline text-[clamp(42px,7vw,96px)] font-extrabold leading-[0.9] tracking-[-0.035em] text-warm-100 [text-wrap:balance] short:text-[46px]">
+      <div className="w-full max-w-[1120px] px-5 pb-[max(28px,env(safe-area-inset-bottom))] sm:px-10 sm:pb-12 short:pb-5">
+        <h1 className="anim-rise max-w-[780px] font-headline text-[clamp(42px,7vw,96px)] font-extrabold leading-[0.9] tracking-[-0.035em] text-warm-100 [text-wrap:balance] short:text-[46px]">
           {entry.raceName}
         </h1>
         <p className="mt-5 max-w-[54ch] text-[17px] leading-relaxed text-warm-200 sm:text-lg short:mt-3 short:max-w-[76ch] short:text-base">
@@ -150,6 +151,7 @@ export function TitleCard({
             {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
             Sound {muted ? "off" : "on"}
           </button>
+          {!muted && <EnginePicker plain runtime={runtime} />}
         </div>
         {state.best && (
           <p className="mt-5 text-[15px] text-warm-200">
@@ -208,6 +210,7 @@ export function DriveBriefing({ runtime, touch, onStart, onBack }: {
             onChange={(on) => runtime.set({ weather: on ? otherWeather(runtime.conditions) : "real" })}
           />
         </div>
+        <EnginePicker plain runtime={runtime} className="mt-2 -ml-3 short:mt-1" />
         <div className="mt-6 flex gap-3 short:mt-3">
           <MainButton autoFocus className="flex-1" onClick={onStart}>Start</MainButton>
           <QuietButton onClick={onBack}>Back</QuietButton>

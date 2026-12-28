@@ -34,7 +34,11 @@ export const emptySample = (): LapSample => ({
   finished: false,
 });
 
-const MAX_RPM = 12_400;
+const MAX_RPM = 12_700;
+/** Drivers change up about here. */
+const SHIFT_RPM = 12_000;
+/** The feed looks at the gear about four times a second, so a change is recorded up to this late. */
+const LATE_S = 0.4;
 /** Distances are stored in decimetres, so the real one is within this of it, metres. */
 const S_ROUNDING = 0.05;
 /** Seconds a car goes on drifting across the road once its lap is over. */
@@ -112,6 +116,7 @@ export class LapPlayer {
   private readonly along: Curve;
   private readonly across: Curve;
   private readonly v: Float32Array;
+  private readonly gears: readonly (readonly [number, number])[];
   /** m/s over the line, at the start of the lap and at the end of it. */
   private readonly inSpeed: number;
   private readonly outSpeed: number;
@@ -137,6 +142,36 @@ export class LapPlayer {
     this.across = new Curve(at, Float64Array.from(kept, (i) => lap.lat_cm[i] / 100));
     this.inSpeed = Math.max(1, this.along.slopeAt(0));
     this.outSpeed = Math.max(1, this.along.slopeAt(this.seconds));
+    this.gears = this.whenChanged();
+  }
+
+  /**
+   * The gear changes, put back to when they must have happened.
+   *
+   * By the time a change up is recorded the old gear would have been doing well
+   * over the revs anybody uses, and by the time one down is, sometimes the new
+   * one would. The speed says when each was at the usual figure.
+   */
+  private whenChanged(): (readonly [number, number])[] {
+    const { gears } = this.lap;
+    const out: [number, number][] = [];
+    const revs = (gear: number, t: number) => this.speedAt(t) * this.ratioOf(gear);
+    gears.forEach(([recorded, gear], i) => {
+      let at = recorded;
+      if (i > 0) {
+        const from = gears[i - 1][1];
+        const first = Math.max(out[i - 1][0] + 0.06, recorded - LATE_S);
+        const last = Math.min((gears[i + 1]?.[0] ?? this.seconds) - 0.06, recorded + LATE_S / 2);
+        if (gear > from) while (at - 0.01 > first && revs(from, at) > SHIFT_RPM) at -= 0.01;
+        else while (at + 0.01 < last && revs(gear, at) > SHIFT_RPM) at += 0.01;
+      }
+      out.push([at, gear]);
+    });
+    return out;
+  }
+
+  private ratioOf(gear: number): number {
+    return this.ratios[String(gear)] ?? 40;
   }
 
   /** Time of stored sample `i`. The last one sits on the lap time, off the grid. */
@@ -185,7 +220,7 @@ export class LapPlayer {
   }
 
   gearAt(t: number): number {
-    const { gears } = this.lap;
+    const { gears } = this;
     let gear = gears.length ? gears[0][1] : 1;
     for (const [at, value] of gears) {
       if (at > t) break;
@@ -203,8 +238,10 @@ export class LapPlayer {
    * ratios themselves are measured from the round's real rpm trace.
    */
   rpmAt(t: number): number {
-    const ratio = this.ratios[String(this.gearAt(t))] ?? 40;
-    return Math.min(MAX_RPM, Math.max(4200, this.speedAt(t) * ratio));
+    const revs = this.speedAt(t) * this.ratioOf(this.gearAt(t));
+    // Still climbing at the top, if ever more slowly: a note that sticks there sounds broken.
+    const over = MAX_RPM - SHIFT_RPM;
+    return Math.max(4200, revs > SHIFT_RPM ? SHIFT_RPM + over * Math.tanh((revs - SHIFT_RPM) / (over * 1.6)) : revs);
   }
 
   pedalsAt(t: number): { throttle: number; braking: boolean } {

@@ -131,12 +131,16 @@ function Stage({ entry, runtime, around, art }: Loaded & { entry: GhostManifestE
   const [muted, setMuted] = useState(false);
   const [briefing, setBriefing] = useState(false);
   const [clean, setClean] = useState(false);
-  const audio = useMemo(() => new GhostAudio(), []);
+  const audio = useMemo(() => new GhostAudio(touch ? 2 : 3), [touch]);
   const controls = useMemo(() => new DriveControls(touch), [touch]);
   const saved = useRef(state.best);
 
   const onReady = useCallback(() => setReady(true), []);
   useEachFrame(runtime, (dt) => audio.update(runtime, dt));
+
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production") (window as unknown as { __audio: unknown }).__audio = audio;
+  }, [audio]);
 
   useEffect(() => {
     const visibility = () => (document.hidden ? audio.suspend() : audio.resume());

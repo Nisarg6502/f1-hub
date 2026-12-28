@@ -11,6 +11,7 @@
 import { Matrix4, type PerspectiveCamera } from "three";
 
 import { getTeamColor } from "@/lib/team-colors";
+import { engineOf, type EngineId } from "@/lib/ghost/engines";
 import { FINE, isWet, type GhostConditions, type WeatherChoice } from "@/lib/ghost/conditions";
 import { emptySample, LapPlayer, type LapSample } from "@/lib/ghost/lap";
 import {
@@ -108,6 +109,8 @@ export interface GhostState {
   paint: RoadPaint;
   /** The weather to show. It never changes the times or the grip. */
   weather: WeatherChoice;
+  /** Which generation's engine to hear. Only the sound changes. */
+  engine: EngineId;
   autoBrake: boolean;
   steerHelp: boolean;
   result: DriveResult | null;
@@ -282,6 +285,7 @@ export class GhostRuntime {
       camera: "director",
       paint: "none",
       weather: "real",
+      engine: engineOf(payload.season),
       autoBrake: true,
       steerHelp: true,
       result: null,
