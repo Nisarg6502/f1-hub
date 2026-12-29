@@ -180,6 +180,33 @@ describe("drawing as much as there is time for", () => {
     }
   });
 
+  it.each([5, 10])("gives it back though a picture is dropped every %i seconds, as happens to anybody", (every) => {
+    const pacer = new Pacer(takes, levels.length - 2);
+    let { end } = run(pacer, 60, 5, () => 6);
+    ({ end } = on(pacer, end, 60, 4, () => 70));
+    expect(pacer.level).toBeGreaterThan(0);
+    on(pacer, end, 60, 150, (frame) => (frame % (every * 60) === 7 ? 40 : 6));
+    expect([pacer.level, pacer.every]).toEqual([0, 1]);
+  });
+
+  it("does not keep stopping to look when there is nothing left to give up", () => {
+    const pacer = new Pacer(takes, levels.length - 2);
+    // Twenty a second at best, and as regular as a screen.
+    const { end } = run(pacer, 60, 40, () => 50);
+    const { gaps } = on(pacer, end, 60, 120, () => 50);
+    expect(gaps.filter((gap) => gap > 6).length).toBeLessThanOrEqual(1);
+  });
+
+  it("goes along with a screen that keeps changing its mind", () => {
+    const pacer = new Pacer(takes, levels.length - 2);
+    let { end } = run(pacer, 120, 5, () => 5), short = 0;
+    for (let i = 0; i < 30; i += 1) {
+      ({ end } = on(pacer, end, i % 2 ? 120 : 60, 5, () => 5));
+      if (pacer.level > 0) short += 1;
+    }
+    expect(short).toBe(0);
+  });
+
   it("asks a machine that really is slow less and less often", () => {
     const pacer = new Pacer(takes, levels.length - 2);
     let { end } = run(pacer, 60, 20, () => takes[pacer.level]);

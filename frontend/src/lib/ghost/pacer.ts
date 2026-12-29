@@ -68,6 +68,8 @@ export class Pacer {
   private looking = 0;
   private readonly idle: number[] = [];
   private lookAgain = 0;
+  /** What the screen has been seen to do. Some change by themselves, back and forth. */
+  private known: number[] = [];
   private needs = 0;
 
   /**
@@ -131,12 +133,18 @@ export class Pacer {
     const gaps = this.idle.slice(-4).sort((a, b) => a - b);
     const found = middle(gaps);
     this.idle.length = 0;
-    if (found > this.refresh * 1.1 && regular(gaps) && found > this.needs * 0.9) {
-      this.every = Math.max(1, Math.round((this.every * this.refresh) / found));
-      this.refresh = found;
-      this.gaps.length = 0;
-    } else this.ease(this.needs, now);
+    this.known = this.known.filter((v) => Math.abs(v - this.needs) > 0.08 * v);
+    if (found > this.refresh * 1.1 && regular(gaps) && found > this.needs * 0.9) this.follow(found);
+    else this.ease(this.needs, now);
     this.judgeFrom = Math.max(this.judgeFrom, now + STARTS);
+  }
+
+  /** The screen is slower now. */
+  private follow(found: number) {
+    this.every = Math.max(1, Math.round((this.every * this.refresh) / found));
+    this.refresh = found;
+    this.gaps.length = 0;
+    this.known.push(found);
   }
 
   private judge(since: number, now: number) {
@@ -152,7 +160,8 @@ export class Pacer {
     const sorted = this.drawn.sort((a, b) => a - b).slice();
     this.drawn.length = 0;
     this.grumbles = Math.max(0, this.grumbles + (share > 0.02 ? 1 : -1));
-    if (this.trial ? share > 0 : (share > LATE && throughout) || this.grumbles >= GRUMBLES) this.poorly(sorted, share, turn, now);
+    // One dropped picture happens to anybody, and is not an answer.
+    if (this.trial ? share * count > 1.5 : (share > LATE && throughout) || this.grumbles >= GRUMBLES) this.poorly(sorted, share, turn, now);
     else this.well(share, now);
   }
 
@@ -175,10 +184,18 @@ export class Pacer {
     // One that waits its turn and is late for some takes about as long as a turn.
     this.needs = this.every > 1 && share < 0.6 ? Math.min(mean, turn * 0.9) : mean;
     // Late, but like clockwork: is this another screen, or a browser saving power?
-    if (regular(sorted) && middle(sorted) > turn * 1.1 && now >= this.lookAgain) {
-      this.looking = LOOK;
-      this.lookAgain = now + LOOK_AGAIN;
-      return;
+    // Not worth a look if there is nothing left to give up either way.
+    const beat = middle(sorted), left = this.level < this.costs.length - 1 || (this.every + 1) * this.refresh <= SLOWEST;
+    if (regular(sorted) && beat > turn * 1.1 && left) {
+      if (now >= this.lookAgain) {
+        this.looking = LOOK;
+        this.lookAgain = now + LOOK_AGAIN;
+        return;
+      }
+      if (this.known.some((v) => Math.abs(v - beat) < 0.08 * v)) {
+        this.follow(beat);
+        return;
+      }
     }
     this.ease(this.needs, now);
   }
@@ -196,7 +213,7 @@ export class Pacer {
       this.wonAt = null;
       this.refusals = 0;
     }
-    if (share > 0.02) {
+    if (share > 0.06) {
       this.wellSince = null;
       return;
     }
