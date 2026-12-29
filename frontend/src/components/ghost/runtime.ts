@@ -419,6 +419,11 @@ export class GhostRuntime {
     return this.state.mode === "drive" ? this.t + this.leftover - STEP : this.t;
   }
 
+  /** On the way to somewhere else in the lap, much faster than anybody drove it. */
+  get winding(): boolean {
+    return this.goal !== null;
+  }
+
   /** The cars nearest the camera, each with its place in `onTrack`. */
   nearest(count: number): { actor: Actor; index: number }[] {
     const { view } = this;

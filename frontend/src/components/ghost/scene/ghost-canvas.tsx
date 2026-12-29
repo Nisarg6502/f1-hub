@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { PerformanceMonitor } from "@react-three/drei";
 import { EffectComposer } from "@react-three/postprocessing";
 import type { EffectComposer as Composer } from "postprocessing";
 import { Source, WebGLRenderTarget, type Camera, type DepthTexture, type Group, type Material, type Scene } from "three";
 
+import { costs, DETAIL, type Detail } from "@/lib/ghost/detail";
 import { Pacer } from "@/lib/ghost/pacer";
 import type { GhostRuntime } from "../runtime";
 import type { GhostArt, GhostWorld } from "../scenery";
@@ -21,26 +21,32 @@ import { Probe } from "./probe";
 import { Droplets, Rain, Sparks } from "./weather";
 import World, { type Quality, type WorldData } from "./world";
 
-/** Has a frame drawn in step with the screen, and timed by it. */
-function Beat({ settled }: { settled: boolean }) {
+/** Has a frame drawn in step with the screen, and timed by it, and as much in it as there is time for. */
+function Beat({ settled, levels, onLevel }: { settled: boolean; levels: readonly Detail[]; onLevel: (level: number) => void }) {
   const advance = useThree((state) => state.advance);
+  const clock = useThree((state) => state.clock);
   const judging = useRef(settled);
   useEffect(() => {
     judging.current = settled;
   }, [settled]);
   useEffect(() => {
-    const pacer = new Pacer();
-    let request = 0, elapsed = 0;
+    // Past the level before last it is only for want of anything else.
+    const pacer = new Pacer(costs(levels, window.devicePixelRatio), levels.length - 2);
+    // Starting again, time goes on from where it was: it must never run backwards.
+    let request = 0, elapsed = clock.elapsedTime, level = 0;
+    onLevel(0);
+    if (process.env.NODE_ENV !== "production") (window as unknown as { __pacer?: Pacer }).__pacer = pacer;
     const beat = (now: number) => {
       request = requestAnimationFrame(beat);
       const dt = pacer.next(now, judging.current);
       if (dt === null) return;
+      if (pacer.level !== level) onLevel(level = pacer.level);
       elapsed += dt;
       advance(elapsed);
     };
     request = requestAnimationFrame(beat);
     return () => cancelAnimationFrame(request);
-  }, [advance]);
+  }, [advance, clock, levels, onLevel]);
   return null;
 }
 
@@ -166,7 +172,7 @@ export default function GhostCanvas({
   runtime,
   around,
   art,
-  quality: wanted,
+  quality,
   reducedMotion,
   onReady,
 }: {
@@ -180,7 +186,7 @@ export default function GhostCanvas({
   const [world, setWorld] = useState<WorldData | null>(null);
   const [warm, setWarm] = useState(false);
   const [shown, setShown] = useState(false);
-  const [strain, setStrain] = useState(0);
+  const [level, setLevel] = useState(0);
   const ready = useCallback((built: WorldData) => setWorld(built), []);
   const warmed = useCallback(() => setWarm(true), []);
   const show = useCallback(() => {
@@ -195,20 +201,21 @@ export default function GhostCanvas({
   const grain = useMemo(() => grainTexture(128), []);
   useEffect(() => () => grain.dispose(), [grain]);
 
-  // Geometry is built for the device once. Under load only the cheap things to
-  // change are changed: resolution first, then the reflection, then the glow.
+  // For good: a laptop folded into a tablet is the same machine, and everything
+  // has been built for it.
+  const [wanted] = useState(quality);
   const high = wanted === "high";
-  const dpr = !high ? [1.5, 1.2, 1, 0.8][strain] : [1.5, 1.2, 1, 0.85][strain];
+  const detail = DETAIL[wanted][level];
 
   // Kept as one element: given new children, the composer throws its passes and
   // buffers away and builds them again, and every button press would do that.
   const lens = useMemo(
     () => world && (
-      <EffectComposer ref={composer} enabled={warm} multisampling={strain < (high ? 2 : 1) ? 4 : 0}>
-        <Mist air={world.air} wakes={wakes} steps={high ? 44 : 26} rows={high ? [540, 460, 360, 270][strain] : [300, 260, 220, 180][strain]} />
-        <Beams runtime={runtime} air={world.air} steps={high ? (strain < 2 ? 18 : 10) : 8} />
-        <Shutter runtime={runtime} taps={high ? (strain < 2 ? 14 : 9) : 6} still={reducedMotion} />
-        {strain < 3 ? (
+      <EffectComposer ref={composer} enabled={warm} multisampling={detail.samples}>
+        <Mist air={world.air} wakes={wakes} steps={high ? 44 : 26} rows={detail.rows} />
+        <Beams runtime={runtime} air={world.air} steps={detail.beams} />
+        <Shutter runtime={runtime} taps={detail.taps} still={reducedMotion} />
+        {detail.glow ? (
           <Glow air={world.air} />
         ) : (
           <></>
@@ -217,7 +224,7 @@ export default function GhostCanvas({
         <Film runtime={runtime} air={world.air} grain={grain} still={reducedMotion} />
       </EffectComposer>
     ),
-    [world, warm, strain, high, runtime, reducedMotion, grain, wakes],
+    [world, warm, detail, high, runtime, reducedMotion, grain, wakes],
   );
 
   useEffect(() => {
@@ -232,16 +239,15 @@ export default function GhostCanvas({
     <Canvas
       frameloop="never"
       shadows
-      dpr={[Math.min(1, dpr), dpr]}
+      dpr={[detail.least, detail.most]}
       camera={{ fov: 50, near: 0.25, far: 20000, position: [0, 200, 0] }}
       gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
       onCreated={({ gl }) => gl.setClearColor("#0a0908")}
       style={{ touchAction: "none" }}
     >
-      {/* Loading is slow on any machine, and says nothing about how it will run. */}
-      {shown && <PerformanceMonitor onDecline={() => setStrain((value) => Math.min(3, value + 1))} flipflops={4} bounds={() => [50, 100]} />}
       {!warm && <Hold />}
-      <Beat settled={shown} />
+      {/* Loading is slow on any machine, and says nothing about how it will run. */}
+      <Beat settled={shown} levels={DETAIL[wanted]} onLevel={setLevel} />
       <Clock runtime={runtime} />
       <Drawn runtime={runtime} />
       <World runtime={runtime} around={around} art={art} quality={wanted} onReady={ready} />
@@ -251,11 +257,11 @@ export default function GhostCanvas({
             <Cars runtime={runtime} ids={ids} air={world.air} fine={high} tunnels={world.tunnels} />
             <Sparks runtime={runtime} air={world.air} />
           </group>
-          <Probe runtime={runtime} uniforms={world.uniforms} air={world.air} movers={movers} on={warm && high && strain < 3} />
+          <Probe runtime={runtime} uniforms={world.uniforms} air={world.air} movers={movers} on={warm && detail.probe} />
           <CameraRig runtime={runtime} shots={world.shots} flight={world.flight} reducedMotion={reducedMotion} />
-          <Wakes runtime={runtime} air={world.air} wakes={wakes} most={high ? (strain < 2 ? 4 : 3) : 2} />
+          <Wakes runtime={runtime} air={world.air} wakes={wakes} most={detail.wakes} />
           <Droplets air={world.air} wakes={wakes} each={high ? 1500 : 420} />
-          <Mirror runtime={runtime} uniforms={world.uniforms} size={strain === 0 ? 0.5 : 0.36} on={warm && high && strain < 3} />
+          <Mirror runtime={runtime} uniforms={world.uniforms} size={detail.mirror || 0.36} on={warm && detail.mirror > 0} />
           {warm ? <Shown onReady={show} /> : <Warm composer={composer} onReady={warmed} />}
           <OwnDepths composer={composer} />
           {lens}

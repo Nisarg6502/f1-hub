@@ -136,7 +136,14 @@ function Stage({ entry, runtime, around, art }: Loaded & { entry: GhostManifestE
   const saved = useRef(state.best);
 
   const onReady = useCallback(() => setReady(true), []);
-  useEachFrame(runtime, (dt) => audio.update(runtime, dt));
+  // Once the frame is drawn, and the camera is where the car is: before that, a
+  // car it follows would seem to be getting away, and its note would bend.
+  const unheard = useRef(0);
+  useEachFrame(runtime, (dt) => { unheard.current += dt; });
+  useEffect(() => runtime.onDrawn(() => {
+    audio.update(runtime, unheard.current);
+    unheard.current = 0;
+  }), [audio, runtime]);
 
   useEffect(() => {
     if (process.env.NODE_ENV !== "production") (window as unknown as { __audio: unknown }).__audio = audio;

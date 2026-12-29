@@ -550,6 +550,25 @@ and stands are orange with a white line along the front.
 - A circuit new to the page wants a line in `moods.ts` too: what grows there,
   the colour of its grass and gravel, and what it paints its kerbs.
 
+### The engines (`build_ghost_engines.py`)
+
+Cuts recordings of real Formula 1 cars into single turns of the crank, which the
+page plays at whatever revs each car is doing. Only needed to change a recording
+or which part of one is used. It wants `ffmpeg`, takes half a minute, and prints
+how well each piece was followed: "each like the next" under about 0.3 means the
+note was lost, and a poor "fits" means that piece will not blend with the others.
+
+```bash
+python scripts/build_ghost_engines.py --only v10 --out <folder>     # look first
+python scripts/build_ghost_engines.py
+cd frontend && npx vitest run src/lib/ghost/engines.test.ts src/lib/ghost/sound.test.ts
+```
+
+All but one of the recordings are CC BY-SA, so the credit in `RECORDINGS`
+(`frontend/src/lib/ghost/engines.ts`, shown on `/ghost`) and
+`frontend/public/ghost/engines/LICENCE.txt` have to be kept true. Browsers keep the
+files for a long time: change `?v=` in `frontend/src/components/ghost/audio.ts`.
+
 ### Surfaces and trees (`build_ghost_art.py`)
 
 Packs scanned materials and trees into `frontend/public/ghost/art/`. Only needed

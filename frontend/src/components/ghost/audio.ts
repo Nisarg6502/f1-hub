@@ -1,23 +1,37 @@
 /**
  * The sound of the lap, made from its telemetry.
  *
- * Nothing here is a recording. Each car has an engine of its own running on the
- * audio thread (`public/ghost/engine.js`), turned at the real rpm on the real
- * throttle. This file puts them where the cars are, and puts walls round them.
+ * Each car has an engine of its own running on the audio thread
+ * (`public/ghost/engine.js`), which plays recordings of real ones at the real rpm
+ * on the real throttle. This file puts them where the cars are, and puts walls
+ * round them.
  *
  * Browsers only allow sound after a click, so nothing is created until `start`.
  */
 
 import { isRaining } from "@/lib/ghost/conditions";
-import { ENGINES, revsOn, type EngineId } from "@/lib/ghost/engines";
+import { ENGINES, type BankId } from "@/lib/ghost/engines";
+import { emptySample } from "@/lib/ghost/lap";
 import { STREET_CIRCUITS } from "@/lib/ghost/road";
 import { seat } from "@/lib/ghost/voices";
 import type { Actor, GhostRuntime } from "./runtime";
 
 /** Change the number with the file, or a browser that has the old one keeps it. */
-const ENGINE_URL = "/ghost/engine.js?v=1";
+const ENGINE_URL = "/ghost/engine.js?v=2";
+const bankUrl = (bank: BankId) => `/ghost/engines/${bank}.bin?v=1`;
 /** Overall level. Set by measuring the output: on board at full throttle peaks near 0.7. */
-const MASTER = 0.9;
+const MASTER = 0.8;
+/**
+ * How much of the car being watched is always heard. The far camera has nobody
+ * standing beside it: on television, there is another microphone where the car is.
+ */
+const FOLLOWED = 0.55;
+/** How far ahead an engine is told what is coming, in steps of this many seconds, and how often. */
+const PLAN_STEP = 0.025, PLAN_POINTS = 20, PLAN_EVERY = 0.05;
+/** Seconds before asking again for recordings that did not come. */
+const AGAIN = 4;
+/** They are all bigger than this. Anything less is a page saying sorry. */
+const BANK_BYTES = 100_000;
 /** Everything that is not an engine: the wind, the rain, the tyres and the bleeps. */
 const REST = 0.2;
 
@@ -52,9 +66,14 @@ function walls(context: BaseAudioContext, seconds: number, slaps: readonly numbe
 /** The same engine is never quite the same twice, but a car keeps the one it has. */
 const seedOf = (id: string) => Array.from(id).reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
 
+/** What an engine is told about where it is being heard from. */
+interface Place { aboard: number; behind: number; distance: number; leaving: number; slow: number }
+
+const ahead = emptySample();
+
 /** One car. */
 class Voice {
-  private readonly node: AudioWorkletNode;
+  readonly node: AudioWorkletNode;
   private readonly tone: BiquadFilterNode;
   private readonly level: GainNode;
   private readonly pan: StereoPannerNode;
@@ -65,13 +84,12 @@ class Voice {
   /** It is about to be somewhere else. */
   private fresh = true;
   private quiet = true;
-  private gear = 0;
   private distance = -1;
+  /** When it was last told what is coming, by the audio's clock. */
+  private planned = -1;
 
-  constructor(private readonly context: AudioContext, engine: EngineId, out: AudioNode) {
-    this.node = new AudioWorkletNode(context, "ghost-engine", {
-      numberOfInputs: 0, outputChannelCount: [1], processorOptions: { spec: ENGINES[engine].spec, seed: 1 },
-    });
+  constructor(private readonly context: AudioContext, out: AudioNode) {
+    this.node = new AudioWorkletNode(context, "ghost-engine", { numberOfInputs: 0, outputChannelCount: [1] });
     this.tone = context.createBiquadFilter();
     this.tone.type = "lowpass";
     this.tone.Q.value = 0.4;
@@ -83,7 +101,6 @@ class Voice {
 
   /** The view has jumped: it is somewhere else now, not on its way there. */
   jump() {
-    this.gear = 0;
     this.distance = -1;
     this.fresh = true;
   }
@@ -95,7 +112,7 @@ class Voice {
     this.id = null;
     this.level.gain.setTargetAtTime(0, this.context.currentTime, 0.05);
     // Once it has faded, it need not run at all.
-    this.param("on").setTargetAtTime(0, this.context.currentTime + 0.2, 0.05);
+    this.on.setTargetAtTime(0, this.context.currentTime + 0.2, 0.05);
   }
 
   stop() {
@@ -103,15 +120,40 @@ class Voice {
     this.node.disconnect();
   }
 
-  private param(name: string): AudioParam {
-    return this.node.parameters.get(name)!;
+  private get on(): AudioParam {
+    return this.node.parameters.get("on")!;
   }
 
-  update(actor: Actor, runtime: GhostRuntime, dt: number, loudness: number) {
-    const { sample, frame } = actor;
+  /**
+   * What the car does next. A replay is known in advance, so the engine is told
+   * before it happens, and a page that stops to think for a moment is not heard
+   * to. Nobody knows what a driver will do: then it is only what is so now.
+   */
+  private plan(actor: Actor, runtime: GhostRuntime, lap: number | null, now: number) {
+    const count = lap === null ? 2 : PLAN_POINTS;
+    const plan = {
+      at: now, step: PLAN_STEP,
+      rpm: new Float32Array(count), throttle: new Float32Array(count), brake: new Float32Array(count),
+      speed: new Float32Array(count), gear: new Uint8Array(count),
+    };
+    for (let k = 0; k < count; k += 1) {
+      const sample = lap === null ? actor.sample : actor.player.sample(lap + k * PLAN_STEP * runtime.pace, ahead);
+      // The car's own. Which engine is playing them only the audio thread knows:
+      // another one may still be on its way.
+      plan.rpm[k] = sample.rpm;
+      plan.throttle[k] = sample.throttle / 100;
+      plan.brake[k] = sample.braking ? 1 : 0;
+      plan.speed[k] = sample.speed / 3.6;
+      plan.gear[k] = sample.gear;
+    }
+    return plan;
+  }
+
+  /** `lap` is where the lap is at this moment of the audio's clock, if it is going on by itself. */
+  update(actor: Actor, runtime: GhostRuntime, dt: number, loudness: number, lap: number | null) {
+    const { frame } = actor;
     const { view } = runtime;
     const { engine } = runtime.state;
-    const { spec } = ENGINES[engine];
     const now = this.context.currentTime;
     if (actor.id !== this.id) {
       this.jump();
@@ -119,45 +161,47 @@ class Voice {
     }
     const dx = frame.x - view.x, dy = frame.y - view.y, dz = frame.z - view.z;
     const distance = Math.hypot(dx, dy, dz);
-    const set = (name: string, value: number) => { this.param(name).setValueAtTime(value, now); };
-    set("rpm", revsOn(spec, sample.rpm));
-    set("throttle", sample.throttle / 100);
-    set("brake", sample.braking ? 1 : 0);
-    set("speed", sample.speed / 3.6);
     // One look does not say how fast it is going, and an engine that starts off
     // thinking it is standing still swoops to the right note.
+    const tell = `${engine} ${actor.id}`;
+    const other = tell !== this.told;
     if (this.distance < 0 || dt <= 0) {
       this.distance = distance;
+      // The revs are known already, though, and while the lap is being dragged
+      // along there is a first look every time.
+      if (!other) this.node.port.postMessage({ plan: this.plan(actor, runtime, lap, now) });
       return;
     }
     const leaving = (distance - this.distance) / dt;
     this.distance = distance;
-    const tell = `${engine} ${actor.id}`;
-    if (this.fresh || tell !== this.told) {
-      this.node.port.postMessage({ ...(tell !== this.told ? { spec, seed: seedOf(actor.team + actor.id) } : {}), jump: this.fresh });
-      this.told = tell;
-      this.fresh = false;
-    }
-    this.quiet = false;
-    if (this.gear > 0 && sample.gear !== this.gear) this.node.port.postMessage({ shift: Math.sign(sample.gear - this.gear) });
-    this.gear = sample.gear;
 
     const hero = actor === runtime.hero;
     // The exhaust points backwards, so it is loudest once the car has gone by.
     const behind = distance > 0.5 ? (dx * frame.fx + dy * frame.fy + dz * frame.fz) / distance : 1;
-    const on = this.param("on");
-    on.cancelScheduledValues(now);
-    on.setValueAtTime(1, now);
-    set("aboard", hero && view.close ? Math.max(0.25, Math.min(1, 1 - (distance - 1.5) / 11)) : 0);
-    set("behind", behind);
-    set("distance", distance);
-    set("leaving", leaving);
-    set("slow", runtime.pace);
+    const aboard = hero && view.close ? Math.max(0.25, Math.min(1, 1 - (distance - 1.5) / 11)) : 0;
+    const place: Place = { aboard, behind, distance, leaving, slow: runtime.pace };
+    const { fresh } = this;
+    const due = fresh || other || lap === null || now - this.planned >= PLAN_EVERY || now < this.planned;
+    if (due) this.planned = now;
+    this.node.port.postMessage({
+      place,
+      ...(due ? { plan: this.plan(actor, runtime, lap, now) } : {}),
+      ...(other ? { spec: ENGINES[engine].spec, seed: seedOf(actor.team + actor.id) } : {}),
+      ...(fresh ? { jump: true } : {}),
+    });
+    this.told = tell;
+    this.fresh = false;
+    if (this.quiet) {
+      this.on.cancelScheduledValues(now);
+      this.on.setValueAtTime(1, now);
+      this.quiet = false;
+    }
 
     // Air takes the top off things a long way away.
-    this.tone.frequency.setTargetAtTime(16_000 / (1 + (distance / 95) ** 1.2), now, 0.05);
+    const top = 16_000 / (1 + (distance / 95) ** 1.2);
+    this.tone.frequency.setTargetAtTime(hero ? Math.max(5000, top) : top, now, 0.05);
     const near = 1 / (1 + (distance / 26) ** 1.35);
-    this.level.gain.setTargetAtTime(near * loudness, now, 0.03);
+    this.level.gain.setTargetAtTime((hero ? FOLLOWED + (1 - FOLLOWED) * near : near) * loudness, now, 0.03);
     const side = distance > 0.5 ? (dx * view.rx + dz * view.rz) / distance : 0;
     // Sitting in the car there is no left or right to hear.
     this.pan.pan.setTargetAtTime(Math.max(-0.85, Math.min(0.85, side * Math.min(1, distance / 12))), now, 0.04);
@@ -185,6 +229,12 @@ export class GhostAudio {
   private muted = false;
   private building = false;
   private tries = 0;
+  /** Recordings that are here, or on their way. */
+  private readonly banks = new Set<BankId>();
+  private askAgain = 0;
+  /** Where the lap was when the audio's clock said nothing had been played, and at what pace that was true. */
+  private origin: number | null = null;
+  private paced = 1;
 
   /** Call from a click. Safe to call again. */
   start() {
@@ -227,13 +277,49 @@ export class GhostAudio {
       await context.audioWorklet.addModule(this.tries > 0 ? `${ENGINE_URL}&try=${this.tries}` : ENGINE_URL);
       // A phone has less to spare for it.
       const most = window.matchMedia("(pointer: coarse)").matches ? 2 : 3;
-      if (this.context === context) this.voices = Array.from({ length: most }, () => new Voice(context, "v6-2026", this.cars!));
+      if (this.context === context) this.voices = Array.from({ length: most }, () => new Voice(context, this.cars!));
     } catch {
       // The connection dropped, or a browser without them. The laps are the same
       // without the sound, and the next press of a button asks again.
       this.tries += 1;
     }
     this.building = false;
+  }
+
+  /** Have the recordings of this engine sent to the audio thread, if they have not been. */
+  private async bring(bank: BankId) {
+    if (this.banks.has(bank) || !this.voices.length || performance.now() < this.askAgain) return;
+    const { voices } = this;
+    this.banks.add(bank);
+    try {
+      const answer = await fetch(bankUrl(bank));
+      if (!answer.ok) throw new Error(String(answer.status));
+      const sound = await answer.arrayBuffer();
+      if (sound.byteLength < BANK_BYTES) throw new Error("not a recording");
+      // Any one of them will do: they share what they are given.
+      if (voices === this.voices) voices[0]?.node.port.postMessage({ bank, sound }, [sound]);
+    } catch {
+      this.banks.delete(bank);
+      this.askAgain = performance.now() + AGAIN * 1000;
+    }
+  }
+
+  /**
+   * Where the lap is, by the audio's clock.
+   *
+   * The page's own idea of it moves a frame at a time, and frames are uneven. The
+   * two run at the same rate, so what lies between them is only ever nudged.
+   */
+  private lapNow(runtime: GhostRuntime, now: number): number | null {
+    if (runtime.winding) {
+      this.origin = null;
+      return null;
+    }
+    const seen = runtime.clock - now * runtime.pace;
+    if (this.origin === null || this.paced !== runtime.pace || Math.abs(seen - this.origin) > 0.12) this.origin = seen;
+    else this.origin += (seen - this.origin) * 0.15;
+    this.paced = runtime.pace;
+    return this.origin + now * runtime.pace;
   }
 
   /** Somewhere for the cars to echo. Returns how much of it there is. */
@@ -294,6 +380,7 @@ export class GhostAudio {
     this.context = null;
     this.tape = null;
     this.voices = [];
+    this.banks.clear();
   }
 
   /** The dry click of a start light coming on. */
@@ -354,11 +441,14 @@ export class GhostAudio {
     const { state } = runtime;
     if (!state.playing || state.mode === "intro" || this.muted) {
       this.voices.forEach((voice) => voice.silence());
+      this.origin = null;
       this.wind!.gain.gain.setTargetAtTime(0, now, 0.05);
       this.tyres!.gain.gain.setTargetAtTime(0, now, 0.05);
       this.rain!.gain.gain.setTargetAtTime(0, now, 0.05);
       return;
     }
+    void this.bring(ENGINES[state.engine].spec.bank);
+    const lap = this.lapNow(runtime, now);
     const hero = runtime.hero;
     const { view } = runtime;
     const away = (actor: Actor) =>
@@ -368,7 +458,7 @@ export class GhostAudio {
     const seats = seat(cars.map((actor) => ({ id: actor.id, away: away(actor) })), this.voices.map(({ id }) => id));
     this.voices.forEach((voice, k) => {
       const actor = cars.find(({ id }) => id === seats[k]);
-      if (actor) voice.update(actor, runtime, dt, actor === hero ? map : 0.5 * map);
+      if (actor) voice.update(actor, runtime, dt, actor === hero ? map : 0.5 * map, actor === runtime.you && runtime.car ? null : lap);
       else voice.silence();
     });
 

@@ -38,8 +38,8 @@ export interface Clip {
 
 export function recordClip(runtime: GhostRuntime, options: {
   sound: MediaStreamTrack | null;
-  /** The line in the corner, asked for every frame. */
-  credit: () => string;
+  /** The lines in the corner, asked for every frame. */
+  credit: () => readonly string[];
   name: string;
   /** 0 to 1, a few times a second. */
   onProgress: (done: number) => void;
@@ -92,17 +92,22 @@ export function recordClip(runtime: GhostRuntime, options: {
       paper.height = Math.round((paper.width * tall) / wide / 2) * 2;
     }
     pen.drawImage(screen, (screen.width - wide) / 2, (screen.height - tall) / 2, wide, tall, 0, 0, paper.width, paper.height);
-    const credit = options.credit();
-    let size = Math.round(paper.height * 0.027);
-    pen.font = `600 ${size}px ${face}`;
-    // It has to fit across a tall picture too.
-    const excess = pen.measureText(credit).width / (paper.width - size * 2.8);
-    if (excess > 1) {
-      size /= excess;
+    let up = 0;
+    [...options.credit()].reverse().forEach((line, i, lines) => {
+      // The lap is the last to be read here, and the biggest.
+      let size = Math.round(paper.height * (i === lines.length - 1 ? 0.027 : 0.019));
       pen.font = `600 ${size}px ${face}`;
-    }
-    pen.fillStyle = "rgba(255,246,236,.78)";
-    pen.fillText(credit, size * 1.4, paper.height - size * 1.3);
+      // It has to fit across a tall picture too.
+      const excess = pen.measureText(line).width / (paper.width - size * 2.8);
+      if (excess > 1) {
+        size /= excess;
+        pen.font = `600 ${size}px ${face}`;
+      }
+      up ||= size * 1.3;
+      pen.fillStyle = "rgba(255,246,236,.78)";
+      pen.fillText(line, paper.height * 0.038, paper.height - up);
+      up += size * 1.35;
+    });
 
     if (!recorder) {
       const stream = paper.captureStream();

@@ -614,7 +614,10 @@ function Gantry({ runtime, world }: { runtime: GhostRuntime; world: WorldData })
       box(5.4, 1.5, 0.2, 0, height - 0.32, 0.52),
       ...lattice,
     ]);
-    const sign = new PlaneGeometry(wide - 0.6, ((wide - 0.6) * 128) / 2048).translate(mid, height + 1.75, 0.5);
+    // One each way, or whoever looks back at it reads it backwards. Far enough
+    // apart that from the end of the straight it is still clear which is in front.
+    const board = () => new PlaneGeometry(wide - 0.6, ((wide - 0.6) * 128) / 2048);
+    const sign = mergeGeometries([board().translate(mid, height + 1.75, 0.5), board().rotateY(Math.PI).translate(mid, height + 1.75, 0.2)]);
     // +X is to the right of travel, +Z back towards the cars coming at it.
     const matrix = new Matrix4().makeBasis(
       new Vector3(pose.rx, 0, pose.rz).normalize(),
