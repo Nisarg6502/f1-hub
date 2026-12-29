@@ -5,6 +5,7 @@ import { Play } from "lucide-react";
 
 import { LiveTrace, SeasonWall, SpeedKey, StoryLink, type WallEntry } from "@/components/ghost/season-wall";
 import { SpoilerBanner } from "@/components/spoiler-shield";
+import { RECORDINGS } from "@/lib/ghost/engines";
 import { formatLap } from "@/lib/ghost/lap";
 import { ghostRounds, GHOST_SEASONS } from "@/lib/ghost/manifest";
 import { getGhostSpoilers } from "@/lib/ghost/spoilers";
@@ -152,10 +153,27 @@ export default async function GhostIndexPage() {
           the grip.
         </p>
         <p className="mt-3">
-          The sound is not a recording. It is worked out as you listen, from each car&rsquo;s own revs and throttle and the angles
-          its cylinders fire at, with gear changes put back to the moment the revs say they happened. How loud the turbo and
-          the electric motor are is our judgement. You can also hear a lap with an engine from an earlier generation; the
-          lap itself stays the same.
+          The engines are real Formula 1 cars, recorded beside the track, cut into single turns of the engine and played at
+          each car&rsquo;s own revs and throttle, with gear changes put back to the moment the revs say they happened. Nobody has
+          given away a recording of a modern V6, so the 2026 and 2014&ndash;25 engines start from a turbo V6 of 1988; their turbo
+          and electric motor are ours. You can also hear a lap with a V8 or a V10; the lap itself stays the same.
+        </p>
+        <p className="mt-3">
+          Recordings:{" "}
+          {Object.values(RECORDINGS).flat().map(({ cars, by, licence, terms, page }, i, all) => (
+            <span key={page}>
+              <a href={page} target="_blank" rel="noopener noreferrer" className="text-flame-light underline decoration-flame-light/40 underline-offset-4 hover:decoration-flame-light">
+                {cars}
+              </a>{" "}
+              by {by} (
+              <a href={terms} target="_blank" rel="noopener noreferrer" className="underline decoration-white/25 underline-offset-4 hover:text-warm-100">
+                {licence}
+              </a>
+              ){i < all.length - 1 ? ", " : ". "}
+            </span>
+          ))}
+          We cut them up, evened out their loudness and tone, and joined them. The engine sound files made from the CC BY-SA ones are under
+          that same licence.
         </p>
         <p className="mt-3">
           The cars wear their teams&rsquo; 2026 colours and badges, copied from pictures of the real ones, so a sponsor may differ from

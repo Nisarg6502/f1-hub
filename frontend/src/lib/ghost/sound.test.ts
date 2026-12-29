@@ -17,26 +17,32 @@ class Param {
   exponentialRampToValueAtTime(value: number) { this.value = value; }
   cancelScheduledValues() {}
 }
-interface Message { spec?: unknown; seed?: number; jump?: boolean; shift?: number; stop?: boolean }
+interface Plan { at: number; step: number; rpm: Float32Array; throttle: Float32Array; brake: Float32Array; speed: Float32Array; gear: Uint8Array }
+interface Place { aboard: number; behind: number; distance: number; leaving: number; slow: number }
+interface Message { spec?: unknown; seed?: number; jump?: boolean; stop?: boolean; plan?: Plan; place?: Place; bank?: string }
 const engines: FakeEngine[] = [];
 class FakeEngine {
-  readonly parameters = new Map(["rpm", "throttle", "brake", "speed", "aboard", "behind", "distance", "leaving", "slow", "on"].map((name) => [name, new Param()]));
+  readonly parameters = new Map([["on", new Param()]]);
   readonly told: Message[] = [];
   readonly port = { postMessage: (message: Message) => { this.told.push(message); } };
   constructor() { engines.push(this); }
   connect<T>(to: T) { return to; }
   disconnect() {}
-  get(name: string) { return this.parameters.get(name)!.value; }
+  get on() { return this.parameters.get("on")!.value; }
+  get place() { return this.told.findLast(({ place }) => place)!.place!; }
+  get plan() { return this.told.findLast(({ plan }) => plan)!.plan!; }
 }
 const node = () => new Proxy({}, {
   get: (kept: Record<string, unknown>, key: string) => (kept[key] ??= key === "connect" ? <T>(to: T) => to : ["start", "stop", "disconnect"].includes(key) ? () => undefined : new Param()),
   set: (kept: Record<string, unknown>, key: string, value) => { kept[key] = value; return true; },
 });
 let reachable = true;
+let clock = 0;
+let fetched: string[] = [];
 /** Chrome's own habit: an address that failed once fails for good. */
 let refused = new Set<string>();
 class FakeContext {
-  state = "running"; currentTime = 0; sampleRate = 8000; destination = {};
+  state = "running"; get currentTime() { return clock; } sampleRate = 8000; destination = {};
   audioWorklet = { addModule: async (url: string) => {
     if (!reachable) refused.add(url);
     if (refused.has(url)) throw new Error("offline");
@@ -50,6 +56,12 @@ class FakeContext {
 beforeEach(() => {
   engines.length = 0;
   reachable = true;
+  clock = 0;
+  fetched = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    fetched.push(url);
+    return { ok: reachable, status: reachable ? 200 : 503, arrayBuffer: async () => new ArrayBuffer(8) };
+  });
   refused = new Set();
   vi.stubGlobal("window", { AudioContext: FakeContext, matchMedia: () => ({ matches: false }) });
   vi.stubGlobal("AudioWorkletNode", FakeEngine);
@@ -63,15 +75,16 @@ async function page() {
   await new Promise((done) => { setTimeout(done, 0); });
   runtime.watch({ from: 1 });
   let post = -1;
-  const frame = (after?: () => void) => {
-    runtime.tick(1 / 60);
+  const frame = (after?: () => void, took = 1 / 60) => {
+    clock += took;
+    runtime.tick(took);
     const next = Math.floor(runtime.t / 5);
     if (next !== post) {
       post = next;
       const at = runtime.road.pose(runtime.pole.player.distanceAt(next * 5 + 2.5), 9, { ...runtime.road.pose(0, 0, {} as never) });
       Object.assign(runtime.view, { x: at.x, y: at.y + 2, z: at.z, cut: true });
     }
-    audio.update(runtime, 1 / 60);
+    audio.update(runtime, took);
     after?.();
   };
   return { runtime, audio, frame };
@@ -86,10 +99,10 @@ describe("the page's sound", () => {
       frame(() => engines.forEach((engine, i) => {
         const fresh = engine.told.slice(heard[i]).some(({ jump }) => jump);
         heard[i] = engine.told.length;
-        if (!fresh || engine.get("distance") < 40) return;
+        if (!fresh || engine.place.distance < 40) return;
         // Beside the road and far enough off, it comes or goes at nearly its own speed.
-        const expected = engine.get("speed") * engine.get("behind");
-        expect(Math.abs(engine.get("leaving") - expected)).toBeLessThan(4);
+        const expected = engine.plan.speed[0] * engine.place.behind;
+        expect(Math.abs(engine.place.leaving - expected)).toBeLessThan(4);
         checked += 1;
       }));
     }
@@ -101,7 +114,7 @@ describe("the page's sound", () => {
     while (runtime.t < 60) frame();
     expect(engines).toHaveLength(3);
     for (const { told } of engines) expect(told.filter(({ spec }) => spec)).toHaveLength(1);
-    expect(engines.some(({ told }) => told.some(({ shift }) => shift === 1))).toBe(true);
+    expect(engines.some(({ told }) => told.some(({ plan }) => plan && plan.gear[19] > plan.gear[0]))).toBe(true);
   });
 
   it("changes every engine when another is chosen, without cutting", async () => {
@@ -110,7 +123,12 @@ describe("the page's sound", () => {
     const before = engines.map(({ told }) => told.length);
     runtime.set({ engine: "v10" });
     frame();
-    engines.forEach(({ told }, i) => expect(told.slice(before[i])).toEqual([expect.objectContaining({ spec: expect.anything(), jump: false })]));
+    engines.forEach(({ told }, i) => {
+      const [message, ...more] = told.slice(before[i]).filter(({ bank }) => !bank);
+      expect(more).toEqual([]);
+      expect(message.spec).toBeTruthy();
+      expect(message.jump).toBeUndefined();
+    });
   });
 
   it("keeps up while the timeline is dragged a jump at a time, as it is with reduced motion", async () => {
@@ -119,7 +137,7 @@ describe("the page's sound", () => {
     const heard = new Set<number>();
     for (let i = 0; i < 60; i += 1) {
       runtime.seek(10 + i * 0.4);
-      frame(() => { heard.add(Math.round(engines[0].get("rpm"))); });
+      frame(() => { heard.add(Math.round(engines[0].plan.rpm[0])); });
     }
     expect(heard.size).toBeGreaterThan(40);
   });
@@ -127,16 +145,60 @@ describe("the page's sound", () => {
   it("rests while it is muted or paused, and comes back", async () => {
     const { runtime, audio, frame } = await page();
     while (runtime.t < 3) frame();
-    expect(engines.map((engine) => engine.get("on"))).toEqual([1, 1, 1]);
+    expect(engines.map((engine) => engine.on)).toEqual([1, 1, 1]);
     audio.setMuted(true);
     frame();
-    expect(engines.map((engine) => engine.get("on"))).toEqual([0, 0, 0]);
+    expect(engines.map((engine) => engine.on)).toEqual([0, 0, 0]);
     audio.setMuted(false);
     frame(); frame(); frame();
-    expect(engines.map((engine) => engine.get("on"))).toEqual([1, 1, 1]);
+    expect(engines.map((engine) => engine.on)).toEqual([1, 1, 1]);
     runtime.set({ playing: false });
     frame();
-    expect(engines.map((engine) => engine.get("on"))).toEqual([0, 0, 0]);
+    expect(engines.map((engine) => engine.on)).toEqual([0, 0, 0]);
+  });
+
+  it("tells an engine what is coming, and is right about it however unevenly the pictures arrive", async () => {
+    const { runtime, frame } = await page();
+    const took = [7, 50, 14, 33, 80, 17, 21, 45];
+    let worst = 0, checked = 0;
+    for (let i = 0; runtime.t < 40; i += 1) {
+      // What the engine will be playing when the next word comes, against what the lap says then.
+      const { plan } = i > 20 ? engines[0] : { plan: null };
+      frame(undefined, took[i % took.length] / 1000);
+      if (!plan) continue;
+      const f = Math.min(plan.rpm.length - 1.001, (clock - plan.at) / plan.step), k = Math.floor(f);
+      const player = runtime.hero.player;
+      if (player.gearAt(runtime.t - 0.15) !== player.gearAt(runtime.t + 0.15)) continue;
+      worst = Math.max(worst, Math.abs(plan.rpm[k] + (plan.rpm[k + 1] - plan.rpm[k]) * (f - k) - player.rpmAt(runtime.t)));
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(300);
+    // Half a semitone at these revs is 330.
+    expect(worst).toBeLessThan(300);
+  });
+
+  it("fetches an engine's recordings once, when it is wanted, and asks again if they do not come", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    try {
+      const { runtime, frame } = await page();
+      const rest = async () => { frame(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
+      for (let i = 0; i < 5; i += 1) await rest();
+      expect(fetched).toEqual([expect.stringContaining("/engines/v6.bin")]);
+      runtime.set({ engine: "v6-hybrid" });
+      await rest();
+      expect(fetched).toHaveLength(1);
+      reachable = false;
+      runtime.set({ engine: "v10" });
+      for (let i = 0; i < 5; i += 1) await rest();
+      expect(fetched).toHaveLength(2);
+      reachable = true;
+      vi.advanceTimersByTime(5000);
+      for (let i = 0; i < 5; i += 1) await rest();
+      expect(fetched).toHaveLength(3);
+      expect(engines[0].told.filter(({ bank }) => bank).map(({ bank }) => bank)).toEqual(["v6", "v10"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks for the engines again if they could not be had the first time", async () => {
