@@ -17,7 +17,7 @@ v8.bin
 v10.bin
   Red Bull-Cosworth RB1 (2005), by Edvvc, CC BY-SA 3.0
   https://commons.wikimedia.org/wiki/File:Red_Bull-Cosworth_RB1_(2005).ogg
-  Red Bull-Cosworth STR1 (2006) driven by David Coulthard, by Edvvc, CC BY-SA 3.0
+  Toro Rosso-Cosworth STR1 (2006) driven by David Coulthard (there called a Red Bull), by Edvvc, CC BY-SA 3.0
   https://commons.wikimedia.org/wiki/File:Red-Bull-Cosworth-STR1-2006-David-Coulthard.ogg
   Williams-Renault FW18 (1996), by Edvvc, CC BY-SA 3.0
   https://commons.wikimedia.org/wiki/File:Williams-Renault_FW18_(1996).ogg

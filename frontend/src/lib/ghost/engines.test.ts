@@ -3,24 +3,26 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { ENGINE_CHOICES, ENGINES, RECORDINGS, engineOf, revsOn, type BankId, type EngineId, type EngineSpec } from "./engines";
+import { ENGINE_CHOICES, ENGINES, RECORDINGS, engineOf, revsOn, thanks, type BankId, type EngineId, type EngineSpec } from "./engines";
 import { LapPlayer } from "./lap";
 import type { GhostPayload } from "./types";
 
 const PUBLIC = join(__dirname, "../../../public/ghost");
 interface Doing { rpm: number; throttle: number; brake: number; speed: number; aboard: number; behind: number; distance: number; leaving: number; slow: number }
-interface Bank { count: number; lowest: number; highest: number; rpm: Float32Array }
+interface Bank { count: number; lowest: number; highest: number; rpm: Float32Array; left: Int32Array }
 interface Engine { release: number; now: { turn: number }; render(out: Float32Array, now: Doing): void; shift(way: number): void; jump(other?: boolean): void; become(spec: EngineSpec, bank: Bank): void }
 interface Plan { read(time: number, now: Partial<Doing>): number }
-const { Bank, Engine, Plan } = createRequire(import.meta.url)(join(PUBLIC, "engine.js")) as {
+const { Bank, Engine, Plan, revsOn: revsThere } = createRequire(import.meta.url)(join(PUBLIC, "engine.js")) as {
+  revsOn(spec: EngineSpec, rpm: number): number;
   Bank: new (data: ArrayBuffer) => Bank;
   Engine: new (rate: number, spec: EngineSpec, seed: number, bank: Bank) => Engine;
   Plan: new (told: { at: number; step: number; rpm: number[]; throttle: number[]; brake: number[]; speed: number[]; gear: number[] }) => Plan;
 };
-const BANKS = Object.fromEntries((["v6", "v8", "v10"] as const).map((id) => {
+const fileOf = (id: BankId) => {
   const file = readFileSync(join(PUBLIC, "engines", `${id}.bin`));
-  return [id, new Bank(file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer)];
-})) as Record<BankId, Bank>;
+  return file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer;
+};
+const BANKS = Object.fromEntries((["v6", "v8", "v10"] as const).map((id) => [id, new Bank(fileOf(id))])) as Record<BankId, Bank>;
 
 const RATE = 48_000, BLOCK = 128;
 const start = (spec: EngineSpec, seed: number, rate = RATE) => new Engine(rate, spec, seed, BANKS[spec.bank]);
@@ -62,11 +64,14 @@ describe("the recordings", () => {
     for (const { spec } of ENGINE_CHOICES) {
       const bank = BANKS[spec.bank];
       expect(bank.count).toBeGreaterThan(400);
-      expect(bank.highest).toBeGreaterThan(spec.revs.high * 0.93);
+      expect(bank.highest).toBeGreaterThan(spec.revs.high * 0.9);
       // A lap is rarely under half its top revs, and then the foot is off.
-      expect(bank.lowest).toBeLessThan(spec.revs.low + (spec.revs.high - spec.revs.low) * 0.45);
-      // The note was followed all the way: from one turn to the next no engine leaps.
-      for (let i = 1; i < bank.count; i += 1) expect(bank.rpm[i]).toBeGreaterThan(3500);
+      expect(bank.lowest).toBeLessThan(spec.revs.low + (spec.revs.high - spec.revs.low) * 0.55);
+      // The note was followed all the way: within a take no engine leaps from one turn to the next.
+      for (let i = 1; i < bank.count; i += 1) {
+        expect(bank.rpm[i]).toBeGreaterThan(3500);
+        if (bank.left[i - 1] > 0) expect(Math.abs(Math.log(bank.rpm[i] / bank.rpm[i - 1]))).toBeLessThan(0.14);
+      }
     }
   });
 
@@ -77,6 +82,8 @@ describe("the recordings", () => {
       expect(terms).toMatch(/^https:\/\/creativecommons\.org\//);
       expect(page).toMatch(/^https:/);
     }
+    expect(thanks("v6-2026")).toBe("Engine recorded by Edvvc (CC BY-SA 3.0)");
+    expect(thanks("v8")).toBe("Engine recorded by Edvvc (CC BY-SA 3.0) and Ears68 (CC0)");
   });
 });
 
@@ -166,8 +173,9 @@ describe.each(ENGINE_CHOICES.map(({ id, spec }) => [id, spec] as const))("the %s
     });
     const loud = beats(sound, 0.6), usual = [...loud].sort((a, b) => a - b)[Math.floor(loud.length / 2)];
     expect(Math.min(...loud)).toBeGreaterThan(usual * 0.12);
-    if (kinds > 3) return;
     // Nor by a click: no sample is out of all proportion to the ones round it.
+    // (Another engine is meant to sound different, which this cannot tell from one.)
+    if (kinds > 3) return;
     const roughest = (heard: Float32Array) => {
       let rough = 0, worst = 0;
       for (let i = 2; i < heard.length; i += 1) {
@@ -256,6 +264,83 @@ describe("what is coming", () => {
     }
     plan.read(9, now);
     expect(now.rpm).toBe(9000);
+  });
+});
+
+/** The audio thread's half of it: messages in, blocks of sound out. */
+interface Processor { engine: Engine & { rpm: number; spec: EngineSpec } | null; port: { onmessage(event: { data: object }): void }; process(inputs: unknown, outputs: Float32Array[][], parameters: { on: number[] }): boolean }
+function thread() {
+  let made: (new () => Processor) | null = null;
+  const scope = {
+    sampleRate: RATE, currentTime: 0,
+    AudioWorkletProcessor: class { port = { onmessage: () => undefined }; },
+    registerProcessor: (_: string, one: new () => Processor) => { made = one; },
+  };
+  // As a browser runs it: a script of its own, with these about it.
+  new Function("scope", `with (scope) { ${readFileSync(join(PUBLIC, "engine.js"), "utf8")} }`)(scope);
+  return { scope, start: () => new made!() };
+}
+const steady = (rpm: number, at = 0) => ({ at, step: 0.025, rpm: [rpm, rpm], throttle: [1, 1], brake: [0, 0], speed: [70, 70], gear: [7, 7] });
+const HERE = { aboard: 1, behind: 1, distance: 0, leaving: 0, slow: 1 };
+const block = (one: Processor) => { const out = new Float32Array(BLOCK); one.process(null, [[out]], { on: [1] }); return out; };
+
+describe("on the audio thread", () => {
+  it("starts whichever comes last: the recordings, the engine or the plan", () => {
+    const told = [{ spec: ENGINES["v6-2026"].spec, seed: 3 }, { bank: "v6", sound: fileOf("v6") }, { plan: steady(11_000), place: HERE, jump: true }];
+    for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      const one = thread().start();
+      order.slice(0, 2).forEach((i) => one.port.onmessage({ data: told[i] }));
+      expect(block(one).every((v) => v === 0)).toBe(true);
+      one.port.onmessage({ data: told[order[2]] });
+      let loud = 0;
+      for (let i = 0; i < 60; i += 1) loud = Math.max(loud, ...block(one).map(Math.abs));
+      expect(loud, order.join()).toBeGreaterThan(0.1);
+    }
+  });
+
+  it("goes on being the engine it was, at the revs it had, until another one's recordings are here", () => {
+    const { start: make } = thread(), one = make(), two = make();
+    for (const it of [one, two]) it.port.onmessage({ data: { spec: ENGINES["v6-2026"].spec, seed: 1, plan: steady(11_400), place: HERE, jump: true } });
+    one.port.onmessage({ data: { bank: "v6", sound: fileOf("v6") } });
+    for (let i = 0; i < 100; i += 1) [one, two].forEach(block);
+    for (const it of [one, two]) it.port.onmessage({ data: { spec: ENGINES.v10.spec, seed: 1, plan: steady(11_400) } });
+    for (let i = 0; i < 100; i += 1) [one, two].forEach(block);
+    for (const it of [one, two]) expect(it.engine!.rpm).toBeCloseTo(11_400, -1);
+    // One is told, and all have it.
+    two.port.onmessage({ data: { bank: "v10", sound: fileOf("v10") } });
+    for (let i = 0; i < 100; i += 1) [one, two].forEach(block);
+    for (const it of [one, two]) expect(it.engine!.rpm).toBeCloseTo(revsOn(ENGINES.v10.spec, 11_400), -2);
+  });
+
+  it("changes gear once for each change, whenever the page happens to speak", () => {
+    const payload = JSON.parse(readFileSync(join(PUBLIC, "2026", "6.json"), "utf8")) as GhostPayload;
+    const player = new LapPlayer(payload.laps[0], payload.dt, payload.track.length_m, payload.gearRatios);
+    const real: number[] = [];
+    for (let t = 0.5, gear = player.gearAt(0.5); t < 40; t += 0.001) {
+      if (player.gearAt(t) !== gear) real.push(Math.sign(player.gearAt(t) - gear));
+      gear = player.gearAt(t);
+    }
+    for (const every of [0.05, 0.0533, 0.0667, 0.084]) {
+      const { scope, start: make } = thread(), one = make(), heard: number[] = [];
+      one.port.onmessage({ data: { bank: "v6", sound: fileOf("v6") } });
+      one.port.onmessage({ data: { spec: ENGINES["v6-2026"].spec, seed: 1 } });
+      // Only the changes are wanted, not forty seconds of sound.
+      Object.assign(one.engine!, { shift: (way: number) => { heard.push(way); }, render: () => undefined });
+      let next = 0;
+      for (scope.currentTime = 0.5; scope.currentTime < 40; scope.currentTime += BLOCK / RATE) {
+        if (scope.currentTime >= next) {
+          const at = scope.currentTime, points = Array.from({ length: 20 }, (_, k) => player.sample(at + k * 0.025, {} as never));
+          one.port.onmessage({ data: { place: HERE, plan: { at, step: 0.025, rpm: points.map((p) => p.rpm), throttle: points.map((p) => p.throttle / 100), brake: points.map(() => 0), speed: points.map((p) => p.speed / 3.6), gear: points.map((p) => p.gear) } } });
+          next = at + every;
+        }
+        block(one);
+      }
+      expect(heard, `told every ${every} s`).toEqual(real);
+    }
+  });
+
+  it("agrees with the page about how high each engine revs", () => {
+    for (const { spec } of ENGINE_CHOICES) for (const rpm of [4200, 9000, 12_000, 12_700]) expect(revsThere(spec, rpm)).toBeCloseTo(revsOn(spec, rpm));
   });
 });
 

@@ -10,7 +10,7 @@
  */
 
 import { isRaining } from "@/lib/ghost/conditions";
-import { ENGINES, revsOn, type BankId } from "@/lib/ghost/engines";
+import { ENGINES, type BankId } from "@/lib/ghost/engines";
 import { emptySample } from "@/lib/ghost/lap";
 import { STREET_CIRCUITS } from "@/lib/ghost/road";
 import { seat } from "@/lib/ghost/voices";
@@ -20,7 +20,7 @@ import type { Actor, GhostRuntime } from "./runtime";
 const ENGINE_URL = "/ghost/engine.js?v=2";
 const bankUrl = (bank: BankId) => `/ghost/engines/${bank}.bin?v=1`;
 /** Overall level. Set by measuring the output: on board at full throttle peaks near 0.7. */
-const MASTER = 0.9;
+const MASTER = 0.8;
 /**
  * How much of the car being watched is always heard. The far camera has nobody
  * standing beside it: on television, there is another microphone where the car is.
@@ -30,6 +30,8 @@ const FOLLOWED = 0.55;
 const PLAN_STEP = 0.025, PLAN_POINTS = 20, PLAN_EVERY = 0.05;
 /** Seconds before asking again for recordings that did not come. */
 const AGAIN = 4;
+/** They are all bigger than this. Anything less is a page saying sorry. */
+const BANK_BYTES = 100_000;
 /** Everything that is not an engine: the wind, the rain, the tyres and the bleeps. */
 const REST = 0.2;
 
@@ -128,7 +130,6 @@ class Voice {
    * to. Nobody knows what a driver will do: then it is only what is so now.
    */
   private plan(actor: Actor, runtime: GhostRuntime, lap: number | null, now: number) {
-    const { spec } = ENGINES[runtime.state.engine];
     const count = lap === null ? 2 : PLAN_POINTS;
     const plan = {
       at: now, step: PLAN_STEP,
@@ -137,7 +138,9 @@ class Voice {
     };
     for (let k = 0; k < count; k += 1) {
       const sample = lap === null ? actor.sample : actor.player.sample(lap + k * PLAN_STEP * runtime.pace, ahead);
-      plan.rpm[k] = revsOn(spec, sample.rpm);
+      // The car's own. Which engine is playing them only the audio thread knows:
+      // another one may still be on its way.
+      plan.rpm[k] = sample.rpm;
       plan.throttle[k] = sample.throttle / 100;
       plan.brake[k] = sample.braking ? 1 : 0;
       plan.speed[k] = sample.speed / 3.6;
@@ -292,6 +295,7 @@ export class GhostAudio {
       const answer = await fetch(bankUrl(bank));
       if (!answer.ok) throw new Error(String(answer.status));
       const sound = await answer.arrayBuffer();
+      if (sound.byteLength < BANK_BYTES) throw new Error("not a recording");
       // Any one of them will do: they share what they are given.
       if (voices === this.voices) voices[0]?.node.port.postMessage({ bank, sound }, [sound]);
     } catch {

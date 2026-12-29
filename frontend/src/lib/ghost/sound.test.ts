@@ -60,7 +60,7 @@ beforeEach(() => {
   fetched = [];
   vi.stubGlobal("fetch", async (url: string) => {
     fetched.push(url);
-    return { ok: reachable, status: reachable ? 200 : 503, arrayBuffer: async () => new ArrayBuffer(8) };
+    return { ok: reachable, status: reachable ? 200 : 503, arrayBuffer: async () => new ArrayBuffer(200_000) };
   });
   refused = new Set();
   vi.stubGlobal("window", { AudioContext: FakeContext, matchMedia: () => ({ matches: false }) });

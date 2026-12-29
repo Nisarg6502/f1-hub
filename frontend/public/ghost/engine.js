@@ -30,10 +30,16 @@ const APART = 0.09;
 /** Turns: how much of a run is wanted from a new place, and how near an old one is the same one. */
 const RUN = 60, NEARBY = 45;
 
+/** Where a 2026 car's revs run from and to. The page speaks of those, whatever engine is playing. */
+const CAR = { low: 4200, high: 12_000 };
+
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 /** How far a one-pole filter moves in a sample, for a time constant in seconds. */
 const pace = (seconds, rate) => 1 - Math.exp(-1 / Math.max(1e-6, seconds * rate));
 const softer = (hertz, rate) => 1 - Math.exp((-TAU * hertz) / rate);
+
+/** The same journey up another engine's own scale. */
+const revsOn = ({ revs }, rpm) => revs.low + ((rpm - CAR.low) / (CAR.high - CAR.low)) * (revs.high - revs.low);
 
 /** Same numbers every time for the same seed, and never a call to the system. */
 class Chance {
@@ -81,9 +87,8 @@ class Bank {
     let at = 4 + size;
     const marks = new Float32Array(buffer, at, takes.reduce((sum, take) => sum + take.marks, 0));
     at += marks.byteLength;
-    const whole = new Int16Array(buffer, at);
-    this.sound = new Float32Array(whole.length);
-    for (let i = 0; i < whole.length; i += 1) this.sound[i] = whole[i] / 32768;
+    // Left as it is: turning it all into fractions here would hold up the sound.
+    this.sound = new Int16Array(buffer, at);
     const from = [], long = [], rpm = [], left = [];
     let mark = 0, sample = 0;
     for (const take of takes) {
@@ -104,13 +109,11 @@ class Bank {
     this.rpm = Float32Array.from(rpm);
     this.left = Int32Array.from(left);
     this.count = from.length;
-    this.lowest = this.rpm.reduce((a, b) => Math.min(a, b));
-    this.highest = this.rpm.reduce((a, b) => Math.max(a, b));
-  }
-
-  /** How far `rpm` is from anything recorded. */
-  nearest(rpm) {
-    return Math.max(0, Math.log(this.lowest / rpm), Math.log(rpm / this.highest));
+    // The very lowest and highest were passed in a moment, on the way to somewhere
+    // else. Past these there is always something, and it stays put.
+    const sorted = this.rpm.slice().sort();
+    this.lowest = sorted[Math.floor(this.count * 0.06)];
+    this.highest = sorted[Math.floor(this.count * 0.96)];
   }
 
   /** Somewhere an engine was doing about `rpm`, with a run ahead of it, that has not been heard for a while. */
@@ -148,7 +151,7 @@ class Finger {
   read(u) {
     const { sound } = this.bank;
     const at = this.from + u * this.long, i = Math.floor(at), t = at - i;
-    const a = sound[i - 1], b = sound[i], c = sound[i + 1], d = sound[i + 2];
+    const a = sound[i - 1] / 32768, b = sound[i] / 32768, c = sound[i + 1] / 32768, d = sound[i + 2] / 32768;
     return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
   }
 }
@@ -215,7 +218,7 @@ class Engine {
 
   /** Go and find somewhere. */
   place() {
-    const turn = this.bank.find(this.rpm, this.chance, this.heard);
+    const turn = this.bank.find(this.aim, this.chance, this.heard);
     this.heard.copyWithin(1, 0);
     this.heard[0] = turn;
     return new Finger(this.bank, turn);
@@ -234,6 +237,11 @@ class Engine {
     if (other) this.rpm = 0;
   }
 
+  /** The engine speed to look for: this one's, or the nearest there is. */
+  get aim() {
+    return clamp(this.rpm, this.bank.lowest, this.bank.highest);
+  }
+
   /** At the end of a turn: go on to the next, or to somewhere better. */
   onward() {
     const { bank, now, was } = this;
@@ -245,10 +253,7 @@ class Engine {
     const left = bank.left[now.turn];
     if (left > 0) now.go(now.turn + 1);
     if (this.was) return;
-    const off = Math.abs(Math.log(bank.rpm[now.turn] / this.rpm));
-    if (left > need && off < APART) return;
-    // Past either end of what was ever recorded, moving would be no better.
-    if (left > need && off - bank.nearest(this.rpm) < 0.05) return;
+    if (left > need && Math.abs(Math.log(bank.rpm[now.turn] / this.aim)) < APART) return;
     this.was = now;
     this.now = this.place();
     this.blend = 0;
@@ -377,6 +382,8 @@ class Engine {
       shade[2] += (shade[1] - shade[2]) * facing;
       heard = shade[2];
       heard = heard / (1 + 0.22 * Math.abs(heard));
+      // Nothing should ever get here. If it does, silence is better than what it would be.
+      if (!(Math.abs(heard) < 50)) heard = shade[0] = shade[1] = shade[2] = this.tear = this.hit = 0;
 
       if (spec.turbo || spec.motor) {
         const near = 0.35 + 0.65 * this.aboard;
@@ -444,12 +451,12 @@ class Plan {
   constructor({ at, step, rpm, throttle, brake, speed, gear }) {
     Object.assign(this, { at, step, rpm, throttle, brake, speed, gear });
   }
-  /** Fills in `now`, and returns the gear. */
+  /** Fills in `now`, and returns the gear. It is in that one until it is in the next: never early, or the next plan would take it back. */
   read(time, now) {
     const last = this.rpm.length - 1;
     const f = clamp((time - this.at) / this.step, 0, last), i = Math.min(last - 1, Math.floor(f)), u = f - i;
     for (const name of ["rpm", "throttle", "brake", "speed"]) now[name] = this[name][i] * (1 - u) + this[name][i + 1] * u;
-    return this.gear[Math.round(f)];
+    return this.gear[Math.floor(f + 1e-6)];
   }
 }
 
@@ -504,6 +511,7 @@ if (typeof registerProcessor === "function") {
       if (out && this.engine && this.plan && parameters.on[0] > 0.0005) {
         const { now } = this;
         const gear = this.plan.read(currentTime, now);
+        now.rpm = revsOn(this.engine.spec, now.rpm);
         if (this.gear > 0 && gear !== this.gear) this.engine.shift(Math.sign(gear - this.gear));
         this.gear = gear;
         this.engine.render(out, now);
@@ -512,5 +520,5 @@ if (typeof registerProcessor === "function") {
     }
   });
 } else if (typeof module !== "undefined") {
-  module.exports = { Bank, Engine, Plan };
+  module.exports = { Bank, Engine, Plan, revsOn };
 }

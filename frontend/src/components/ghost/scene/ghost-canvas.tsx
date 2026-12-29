@@ -24,6 +24,7 @@ import World, { type Quality, type WorldData } from "./world";
 /** Has a frame drawn in step with the screen, and timed by it, and as much in it as there is time for. */
 function Beat({ settled, levels, onLevel }: { settled: boolean; levels: readonly Detail[]; onLevel: (level: number) => void }) {
   const advance = useThree((state) => state.advance);
+  const clock = useThree((state) => state.clock);
   const judging = useRef(settled);
   useEffect(() => {
     judging.current = settled;
@@ -31,7 +32,9 @@ function Beat({ settled, levels, onLevel }: { settled: boolean; levels: readonly
   useEffect(() => {
     // Past the level before last it is only for want of anything else.
     const pacer = new Pacer(costs(levels, window.devicePixelRatio), levels.length - 2);
-    let request = 0, elapsed = 0, level = 0;
+    // Starting again, time goes on from where it was: it must never run backwards.
+    let request = 0, elapsed = clock.elapsedTime, level = 0;
+    onLevel(0);
     if (process.env.NODE_ENV !== "production") (window as unknown as { __pacer?: Pacer }).__pacer = pacer;
     const beat = (now: number) => {
       request = requestAnimationFrame(beat);
@@ -43,7 +46,7 @@ function Beat({ settled, levels, onLevel }: { settled: boolean; levels: readonly
     };
     request = requestAnimationFrame(beat);
     return () => cancelAnimationFrame(request);
-  }, [advance, levels, onLevel]);
+  }, [advance, clock, levels, onLevel]);
   return null;
 }
 
@@ -169,7 +172,7 @@ export default function GhostCanvas({
   runtime,
   around,
   art,
-  quality: wanted,
+  quality,
   reducedMotion,
   onReady,
 }: {
@@ -198,6 +201,9 @@ export default function GhostCanvas({
   const grain = useMemo(() => grainTexture(128), []);
   useEffect(() => () => grain.dispose(), [grain]);
 
+  // For good: a laptop folded into a tablet is the same machine, and everything
+  // has been built for it.
+  const [wanted] = useState(quality);
   const high = wanted === "high";
   const detail = DETAIL[wanted][level];
 

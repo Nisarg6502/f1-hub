@@ -9,49 +9,66 @@
  *
  * So: sixty a second or more if that can be had without spoiling the picture. If
  * it cannot, thirty, dead even, and as good a picture as thirty leaves time for.
+ * What was given up is asked for again, less and less often if the answer is no.
  */
 
 /** Fast enough to be called smooth, and the slowest that is still movement. Milliseconds. */
 const SMOOTH = 17.5, SLOWEST = 40.5;
 /** Frames, and milliseconds, before there is anything to say about them. */
 const WINDOW = 45, SHORT_WINDOW = 14, WINDOW_MS = 600;
-/** Share of frames that may be late: three in a window are too many. */
-const LATE = 0.06;
+/** Share of frames that may be late: two in a window are too many. */
+const LATE = 0.04;
 /** How much of its time a picture may be expected to take. Some take longer than others. */
 const ROOM = 0.74;
-/** Bad windows in a row before doing anything: one can be somebody else's fault. Not if it is this far behind. */
-const STRIKES = 2, HOPELESS = 1.6;
-/** Good windows in a row before trying for more, and the most it will ever wait. */
-const PATIENCE = 12, MOST_PATIENCE = 200;
-/** Three minutes of them, when it had to give up on sixty. It is not likely to have changed. */
-const SLOW_PATIENCE = 120;
-/** A change of detail takes a moment itself, and that says nothing about how it runs. Milliseconds. */
+/**
+ * Bad windows in a row before doing anything: one can be somebody else's fault.
+ * And how many more with just the odd one late than with none.
+ */
+const STRIKES = 2, GRUMBLES = 6;
+/**
+ * How long all has to be well before asking for more: for the last bit of speed,
+ * for anything else, and after a yes. Each no doubles it. Milliseconds.
+ */
+const PATIENCE = 8000, LONG_PATIENCE = 15_000, SHORT_PATIENCE = 3000, MOST_PATIENCE = 300_000;
+/** A yes that did not last this long was a no. */
+const LASTS = 60_000;
+/** A change of detail takes a moment itself, and so does starting. That says nothing about how it runs. Milliseconds. */
 const SETTLES = 700, STARTS = 300;
+/** Refreshes to let go by undrawn, to see whether it is the screen that is slow, and how long before looking again. */
+const LOOK = 7, LOOK_AGAIN = 10_000;
 /** A tab that has been away does not make the time up. Seconds. */
 const LONGEST = 0.25;
 
-/** Sorted gaps that are all the same, and short: what a screen does, and a machine that is behind never. */
-const regular = (gaps: readonly number[]) => {
-  const at = (share: number) => gaps[Math.floor(gaps.length * share)];
-  return at(0.9) - at(0.1) < 0.08 * at(0.5) && at(0.5) < SMOOTH;
-};
+const middle = (sorted: readonly number[]) => sorted[sorted.length >> 1];
+/** Sorted gaps that are all the same, as a screen's are. */
+const regular = (sorted: readonly number[]) =>
+  sorted[Math.floor(sorted.length * 0.9)] - sorted[Math.floor(sorted.length * 0.1)] < Math.max(0.08 * middle(sorted), 1.1);
 
 export class Pacer {
   /** Draw on every one, every second, every third refresh of the screen. */
   every = 1;
   /** How far down the list of details. */
   level = 0;
+  private refresh = 0;
   private readonly gaps: number[] = [];
   private readonly drawn: number[] = [];
-  private refresh = 0;
-  private slower = 0;
   private last: number | null = null;
   private latest: number | null = null;
   private judgeFrom = 0;
+  private away = 0;
   private strikes = 0;
-  private good = 0;
-  private patience = PATIENCE;
-  private trying = false;
+  private grumbles = 0;
+  /** What to go back to if what is being tried does not work. */
+  private trial: { every: number; level: number } | null = null;
+  private wellSince: number | null = null;
+  private wonAt: number | null = null;
+  private refusals = 0;
+  private eager = false;
+  /** Refreshes still to sit out, and what is to be done if it was not the screen. */
+  private looking = 0;
+  private readonly idle: number[] = [];
+  private lookAgain = 0;
+  private needs = 0;
 
   /**
    * `costs` is about how long each level of detail takes next to the others,
@@ -66,87 +83,155 @@ export class Pacer {
    * While things are still loading, `judging` is false: that is slow on any machine.
    */
   next(now: number, judging = true): number | null {
-    if (this.last !== null && now > this.last) this.measure(now - this.last);
+    const gap = this.last === null ? 0 : now - this.last;
+    if (gap > 0) this.measure(gap);
     this.last = now;
     if (this.latest === null) {
       this.latest = now;
       return 0;
     }
+    if (this.looking > 0) {
+      this.idle.push(gap);
+      this.looking -= 1;
+      if (this.looking > 0) return null;
+      this.looked(now);
+    }
     const since = now - this.latest;
     if (since <= 0) return null;
     if (this.refresh && since < (this.every - 0.5) * this.refresh) return null;
     this.latest = now;
+    // Once is a tab that has been away. Again and again is a machine on its knees.
+    this.away = since > LONGEST * 1000 ? this.away + 1 : 0;
     if (!judging) this.judgeFrom = now + STARTS;
-    else if (now >= this.judgeFrom && this.refresh && since <= LONGEST * 1000) this.judge(since, now);
+    else if (now >= this.judgeFrom && this.refresh && (this.away === 0 || this.away > 2)) this.judge(since, now);
     return Math.min(LONGEST, since / 1000);
   }
 
   /**
-   * The time between refreshes is the shortest gap that keeps turning up.
-   *
-   * Where every picture is slow so is every gap, and it looks like a slower
-   * screen. So it is only believed to be one if it is as regular as a screen is,
-   * and as fast as they come: before the first picture there is nothing to wait
-   * for, which is when a really slow one shows itself.
+   * The time between refreshes is the shortest gap that keeps turning up. Where
+   * every picture is slow so is every gap, so this never takes it to be longer:
+   * `looked` does that.
    */
   private measure(gap: number) {
     this.gaps.push(gap);
     if (this.gaps.length < 60) return;
-    this.gaps.sort((a, b) => a - b);
-    const at = (share: number) => this.gaps[Math.floor(this.gaps.length * share)];
-    const found = at(0.15);
-    const even = regular(this.gaps);
-    this.slower = this.refresh && found > this.refresh * 1.1 && even ? this.slower + 1 : 0;
-    if (!this.refresh || found < this.refresh || this.slower >= 3) {
-      if (this.slower >= 3) this.every = Math.max(1, Math.round((this.every * this.refresh) / found));
-      this.refresh = found;
-      this.slower = 0;
-    }
+    const sorted = [...this.gaps].sort((a, b) => a - b);
     this.gaps.length = 0;
+    // One alone may be a little out, and it is multiplied: take all that are about the same.
+    const short = sorted[Math.floor(sorted.length * 0.15)];
+    const alike = sorted.filter((v) => Math.abs(v - short) < Math.max(0.15 * short, 1.1));
+    const found = alike.reduce((sum, v) => sum + v, 0) / alike.length;
+    if (!this.refresh || found < this.refresh * 0.9) this.refresh = found;
+    else if (found < this.refresh * 1.1) this.refresh += (found - this.refresh) * 0.25;
+  }
+
+  /** Nothing was drawn for a moment. If the refreshes came no faster, that is as fast as they come. */
+  private looked(now: number) {
+    // The first few still have to wait for what was drawn before.
+    const gaps = this.idle.slice(-4).sort((a, b) => a - b);
+    const found = middle(gaps);
+    this.idle.length = 0;
+    if (found > this.refresh * 1.1 && regular(gaps) && found > this.needs * 0.9) {
+      this.every = Math.max(1, Math.round((this.every * this.refresh) / found));
+      this.refresh = found;
+      this.gaps.length = 0;
+    } else this.ease(this.needs, now);
+    this.judgeFrom = Math.max(this.judgeFrom, now + STARTS);
   }
 
   private judge(since: number, now: number) {
     this.drawn.push(since);
     const count = this.drawn.length;
-    if (count < WINDOW && (count < SHORT_WINDOW || this.drawn.reduce((sum, v) => sum + v, 0) < WINDOW_MS)) return;
-    const share = this.drawn.filter((v) => v > (this.every + 0.5) * this.refresh).length / count;
-    // On average a machine that is behind takes as long over a picture as it
-    // needs. The odd very long one is something else.
-    this.drawn.sort((a, b) => a - b);
-    const most = this.drawn.slice(0, Math.ceil(count * 0.94));
-    const needs = most.reduce((sum, v) => sum + v, 0) / most.length;
-    const screen = regular(this.drawn) && this.drawn[count >> 1] > this.every * this.refresh * 1.1;
+    // What is being tried has to show itself for longer than what is known to work.
+    if (count < WINDOW && (this.trial !== null || count < SHORT_WINDOW || this.drawn.reduce((sum, v) => sum + v, 0) < WINDOW_MS)) return;
+    const turn = this.every * this.refresh;
+    const late = this.drawn.map((v) => v > turn + this.refresh / 2);
+    const share = late.filter(Boolean).length / count;
+    // One bad moment is all in one place. A machine that is behind is so throughout.
+    const throughout = [0, 1, 2].filter((third) => late.slice((third * count) / 3, ((third + 1) * count) / 3).some(Boolean)).length > 1;
+    const sorted = this.drawn.sort((a, b) => a - b).slice();
     this.drawn.length = 0;
-    // Late, but like clockwork: the window is on another screen now, and `measure` is about to say so.
-    if (share > LATE && screen) return;
-    if (share > LATE) {
-      this.good = 0;
-      this.strikes += needs > HOPELESS * this.every * this.refresh ? STRIKES : 1;
-      if (this.trying) {
-        // It has been tried and it does not work: leave it longer next time.
-        this.trying = false;
-        this.strikes = 0;
-        this.every += this.step;
-        this.patience = Math.min(MOST_PATIENCE, this.patience * 2);
-      } else if (this.strikes >= STRIKES) {
-        this.strikes = 0;
-        this.ease(needs, now);
-      }
-      return;
-    }
-    this.strikes = 0;
-    this.trying = false;
-    this.good = share < 0.02 ? this.good + 1 : 0;
-    if (this.every > 1 && this.good >= this.patience) {
-      this.step = this.every * this.refresh > SMOOTH ? this.every - Math.max(1, Math.floor(SMOOTH / this.refresh)) : 1;
-      this.every -= this.step;
-      this.good = 0;
-      this.trying = true;
-    }
+    this.grumbles = Math.max(0, this.grumbles + (share > 0.02 ? 1 : -1));
+    if (this.trial ? share > 0 : (share > LATE && throughout) || this.grumbles >= GRUMBLES) this.poorly(sorted, share, turn, now);
+    else this.well(share, now);
   }
 
-  /** How much faster it is trying to be. */
-  private step = 0;
+  private poorly(sorted: readonly number[], share: number, turn: number, now: number) {
+    this.wellSince = null;
+    if (this.trial) {
+      // It has been tried and it does not work: leave it longer next time.
+      this.change(this.trial, now);
+      this.trial = null;
+      this.refuse();
+      return;
+    }
+    this.strikes += 1;
+    if (this.strikes < STRIKES && this.grumbles < GRUMBLES) return;
+    this.strikes = this.grumbles = 0;
+    // On average a machine that is behind takes as long over a picture as it
+    // needs. The odd very long one is something else.
+    const most = sorted.slice(0, Math.ceil(sorted.length * 0.94));
+    const mean = most.reduce((sum, v) => sum + v, 0) / most.length;
+    // One that waits its turn and is late for some takes about as long as a turn.
+    this.needs = this.every > 1 && share < 0.6 ? Math.min(mean, turn * 0.9) : mean;
+    // Late, but like clockwork: is this another screen, or a browser saving power?
+    if (regular(sorted) && middle(sorted) > turn * 1.1 && now >= this.lookAgain) {
+      this.looking = LOOK;
+      this.lookAgain = now + LOOK_AGAIN;
+      return;
+    }
+    this.ease(this.needs, now);
+  }
+
+  private well(share: number, now: number) {
+    this.strikes = 0;
+    if (this.trial) {
+      this.trial = null;
+      this.wonAt = now;
+      this.eager = true;
+      this.wellSince = now;
+      return;
+    }
+    if (this.wonAt !== null && now - this.wonAt > LASTS) {
+      this.wonAt = null;
+      this.refusals = 0;
+    }
+    if (share > 0.02) {
+      this.wellSince = null;
+      return;
+    }
+    this.wellSince ??= now;
+    const slow = this.every * this.refresh > SMOOTH;
+    const patience = this.eager ? SHORT_PATIENCE
+      : Math.min(MOST_PATIENCE, (slow || this.level > 0 ? LONG_PATIENCE : PATIENCE) * 2 ** this.refusals);
+    if (now - this.wellSince >= patience) this.ask(slow, now);
+  }
+
+  private refuse() {
+    this.refusals += 1;
+    this.eager = false;
+    this.wonAt = null;
+  }
+
+  private change(to: { every: number; level: number }, now: number) {
+    if (to.level !== this.level) this.judgeFrom = now + SETTLES;
+    this.every = to.every;
+    this.level = to.level;
+  }
+
+  /** All has been well for a while. See whether there is room for something it gave up. */
+  private ask(slow: boolean, now: number) {
+    const before = { every: this.every, level: this.level };
+    this.wellSince = null;
+    // Speed is the first thing wanted back, and costs nothing to ask for. Detail
+    // has to be built again, so it is asked for when speed has just been refused.
+    if (slow && this.every > 1 && (this.refusals % 2 === 0 || this.level === 0)) {
+      this.change({ every: Math.max(1, Math.min(this.every - 1, Math.floor(SMOOTH / this.refresh))), level: this.level }, now);
+    } else if (this.level > 0) this.change({ every: this.every, level: this.level - 1 }, now);
+    else if (this.every > 1) this.change({ every: this.every - 1, level: 0 }, now);
+    else return;
+    this.trial = before;
+  }
 
   /** The best picture there is time for in `ms`, no worse than `worst`, if one now takes `needs`. */
   private fits(needs: number, ms: number, worst: number): number | null {
@@ -158,7 +243,8 @@ export class Pacer {
 
   /** It cannot keep this up. Find something it can. */
   private ease(needs: number, now: number) {
-    const last = this.costs.length - 1;
+    if (this.wonAt !== null) this.refuse();
+    this.eager = false;
     // While there is speed to spare, that goes first: nobody misses the last of it.
     const spare = Math.floor(SMOOTH / this.refresh);
     if (this.every < spare) {
@@ -166,20 +252,18 @@ export class Pacer {
       this.every = Math.max(this.every + 1, Math.min(spare, enough));
       if (enough <= spare) return;
     }
+    const last = this.costs.length - 1;
     const slowest = Math.max(this.every, Math.floor(SLOWEST / this.refresh));
-    const next = { every: slowest, level: last };
-    search: for (const worst of [this.keep, last]) {
+    for (const worst of [this.keep, last]) {
       for (let every = this.every; every <= slowest; every += 1) {
         const level = this.fits(needs, every * this.refresh, worst);
         // It is late as it is, so staying as it is will not do.
-        if (level === null || (level === this.level && every === this.every)) continue;
-        next.every = every;
-        next.level = level;
-        break search;
+        if (level !== null && (level !== this.level || every !== this.every)) {
+          this.change({ every, level }, now);
+          return;
+        }
       }
     }
-    if (next.every * this.refresh > SMOOTH && this.every * this.refresh <= SMOOTH) this.patience = SLOW_PATIENCE;
-    if (next.level !== this.level) this.judgeFrom = now + SETTLES;
-    Object.assign(this, next);
+    this.change({ every: slowest, level: last }, now);
   }
 }

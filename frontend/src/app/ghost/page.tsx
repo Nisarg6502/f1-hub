@@ -153,12 +153,13 @@ export default async function GhostIndexPage() {
           the grip.
         </p>
         <p className="mt-3">
-          The engines are real Formula 1 cars, recorded beside the track, cut into single turns of the engine and played at
-          each car&rsquo;s own revs and throttle, with gear changes put back to the moment the revs say they happened. Nobody has
-          given away a recording of a modern V6, so the 2026 and 2014&ndash;25 engines start from a turbo V6 of 1988; their turbo
-          and electric motor are ours. You can also hear a lap with a V8 or a V10; the lap itself stays the same.
+          The engines are real Formula 1 cars, recorded beside the track, cut into single turns of the engine and played as
+          each car&rsquo;s own revs and throttle go up and down, with gear changes put back to the moment the revs say they
+          happened. We found no recording of a modern V6 that we could use, so the 2026 and 2014&ndash;25 engines start from a
+          turbo V6 of 1988; their turbo and electric motor are ours. You can also hear a lap with a V8 or a V10, revving as
+          high as those did; the lap itself stays the same.
         </p>
-        <p className="mt-3">
+        <p id="recordings" className="mt-3 scroll-mt-24">
           Recordings:{" "}
           {Object.values(RECORDINGS).flat().map(({ cars, by, licence, terms, page }, i, all) => (
             <span key={page}>
@@ -172,8 +173,8 @@ export default async function GhostIndexPage() {
               ){i < all.length - 1 ? ", " : ". "}
             </span>
           ))}
-          We cut them up, evened out their loudness and tone, and joined them. The engine sound files made from the CC BY-SA ones are under
-          that same licence.
+          We cut them up, evened out their loudness and tone, and joined them. What we made from the CC BY-SA ones is under
+          that same licence. A clip you save has the sound in it and the credit on it: if you share it, leave the credit there.
         </p>
         <p className="mt-3">
           The cars wear their teams&rsquo; 2026 colours and badges, copied from pictures of the real ones, so a sponsor may differ from

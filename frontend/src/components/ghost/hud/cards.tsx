@@ -152,6 +152,11 @@ export function TitleCard({
             Sound {muted ? "off" : "on"}
           </button>
           {!muted && <EnginePicker plain runtime={runtime} />}
+          {!muted && (
+            <Link href="/ghost#recordings" className="inline-flex min-h-12 items-center px-1 text-[13px] text-warm-200 underline decoration-white/25 underline-offset-4 outline-none hover:text-warm-100 focus-visible:outline-2 focus-visible:outline-flame-light">
+              Who recorded the engines
+            </Link>
+          )}
         </div>
         {state.best && (
           <p className="mt-5 text-[15px] text-warm-200">

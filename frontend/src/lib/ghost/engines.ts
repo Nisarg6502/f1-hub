@@ -72,7 +72,7 @@ export const RECORDINGS: Record<BankId, { cars: string; by: string; licence: str
     cars: "Red Bull-Cosworth RB1 (2005)", by: "Edvvc", licence: "CC BY-SA 3.0", terms: "https://creativecommons.org/licenses/by-sa/3.0/",
     page: "https://commons.wikimedia.org/wiki/File:Red_Bull-Cosworth_RB1_(2005).ogg",
   }, {
-    cars: "Red Bull-Cosworth STR1 (2006)", by: "Edvvc", licence: "CC BY-SA 3.0", terms: "https://creativecommons.org/licenses/by-sa/3.0/",
+    cars: "Toro Rosso-Cosworth STR1 (2006)", by: "Edvvc", licence: "CC BY-SA 3.0", terms: "https://creativecommons.org/licenses/by-sa/3.0/",
     page: "https://commons.wikimedia.org/wiki/File:Red-Bull-Cosworth-STR1-2006-David-Coulthard.ogg",
   }, {
     cars: "Williams-Renault FW18 (1996)", by: "Edvvc", licence: "CC BY-SA 3.0", terms: "https://creativecommons.org/licenses/by-sa/3.0/",
@@ -80,8 +80,14 @@ export const RECORDINGS: Record<BankId, { cars: string; by: string; licence: str
   }],
 };
 
+/** Who to thank for the engine being heard, in a line, for a clip that carries the sound away with it. */
+export function thanks(engine: EngineId): string {
+  const by = new Map(RECORDINGS[ENGINES[engine].spec.bank].map((one) => [one.by, one.licence]));
+  return `Engine recorded by ${Array.from(by, ([name, licence]) => `${name} (${licence})`).join(" and ")}`;
+}
+
 /**
- * Nobody has put a free recording of a modern V6 where it can be had, so both
+ * There is no recording of a modern V6 that this site may use, so both
  * hybrids start from the last turbo V6 before them, a Honda that did much the
  * same revs. Their three loudest notes are the same as in a 2024 car's.
  */

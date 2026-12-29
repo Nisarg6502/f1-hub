@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { CloudRain, Download, Maximize, Pause, Play, RotateCcw, Sun, Volume2, VolumeX, X } from "lucide-react";
 
 import { forShow, otherWeather, weatherWords } from "@/lib/ghost/conditions";
+import { thanks } from "@/lib/ghost/engines";
 import { formatGap, formatLap } from "@/lib/ghost/lap";
 import type { GhostAudio } from "../audio";
 import { BARS, canClip, CLIP_SECONDS, recordClip, SCOPE, type Clip } from "../clip";
@@ -116,7 +117,10 @@ export function CinemaHud({
       sound: audio.track(),
       credit: () => {
         const pretend = forShow(runtime.state.weather);
-        return `${hero.name}, ${payload.raceName}, ${formatLap(hero.player.seconds)}${pretend ? `, ${pretend.toLowerCase()}` : ""}   APEX ghost laps`;
+        return [
+          `${hero.name}, ${payload.raceName}, ${formatLap(hero.player.seconds)}${pretend ? `, ${pretend.toLowerCase()}` : ""}   APEX ghost laps`,
+          thanks(runtime.state.engine),
+        ];
       },
       name: `${payload.season}-${hero.label}-${payload.circuitId}`.toLowerCase(),
       onProgress: (done) => { if (reel.current) reel.current.style.transform = `scaleX(${done})`; },

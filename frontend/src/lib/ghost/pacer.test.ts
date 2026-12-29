@@ -110,7 +110,7 @@ describe("drawing as much as there is time for", () => {
   });
 
   it.each([60, 120, 144])("gives a slow one an even thirty, on a %i Hz screen", (hertz) => {
-    const { pacer, tail, seen } = machine(hertz, 1);
+    const { pacer, tail, seen } = machine(hertz, 1, 12);
     expect(new Set(tail).size).toBe(1);
     const each = (tail[0] * 1000) / hertz;
     expect(each).toBeGreaterThan(25);
@@ -127,10 +127,22 @@ describe("drawing as much as there is time for", () => {
     expect(pacer.level).toBeLessThan(levels.length - 1);
   });
 
+  it("gives way by one step, not three, when a corner is harder than the last", () => {
+    for (const hertz of [60, 120, 143.9]) {
+      const pacer = new Pacer(takes, levels.length - 2);
+      const first = run(pacer, hertz, 12, () => takes[pacer.level]);
+      const { every, level } = pacer;
+      run(pacer, hertz, 12, (frame) => Math.max(takes[pacer.level], ((every * 1000) / hertz) * (0.96 + 0.2 * (frame % 2)) * (takes[pacer.level] / takes[level])), first.end);
+      expect(pacer.every - every + pacer.level - level, `${hertz} Hz`).toBe(1);
+      expect((pacer.every * 1000) / hertz).toBeLessThan(36);
+    }
+  });
+
   it("settles whatever the machine, and stays settled", () => {
     for (const hertz of [60, 75, 90, 120, 144, 165, 240]) {
       for (let times = 0.7; times < 12; times *= 1.17) {
-        const { gaps, pacer } = machine(hertz, times, 40);
+        // Long enough to have asked for more, and been told no, several times.
+        const { gaps, pacer } = machine(hertz, times, 240);
         const late = gaps.slice(-Math.floor(gaps.length / 2));
         const changes = late.slice(1).filter((gap, i) => gap !== late[i]).length;
         expect(changes / late.length, `${hertz} Hz, ${times.toFixed(1)} times, level ${pacer.level}, every ${pacer.every}`).toBeLessThan(0.08);
@@ -147,16 +159,77 @@ describe("drawing as much as there is time for", () => {
   });
 
   it("does not take a hiccup for a slow machine", () => {
-    const pacer = new Pacer(takes, levels.length - 2);
-    run(pacer, 60, 30, (frame) => (frame % 200 < 4 ? 60 : 8));
-    expect([pacer.level, pacer.every]).toEqual([0, 1]);
+    for (const long of [40, 60, 100]) {
+      const pacer = new Pacer(takes, levels.length - 2);
+      run(pacer, 60, 30, (frame) => (frame % 200 < 8 ? long : 8));
+      expect([pacer.level, pacer.every], `${long} ms`).toEqual([0, 1]);
+    }
   });
 
-  it("follows a window to a slower screen, and does not blame the machine", () => {
+  /** Runs on from where it was, with nothing else to it. */
+  const on = (pacer: Pacer, from: number, hertz: number, seconds: number, cost: (frame: number) => number) => run(pacer, hertz, seconds, cost, from);
+
+  it.each([60, 144])("gives back what it took in a bad moment, on a %i Hz screen", (hertz) => {
+    for (const [ms, seconds] of [[60, 0.6], [60, 1.5], [90, 4], [40, 10]]) {
+      const pacer = new Pacer(takes, levels.length - 2);
+      let { end } = run(pacer, hertz, 5, () => 5);
+      const { every } = pacer;
+      ({ end } = on(pacer, end, hertz, seconds, () => ms));
+      on(pacer, end, hertz, 75, () => 5);
+      expect([pacer.level, pacer.every], `${ms} ms for ${seconds} s`).toEqual([0, every]);
+    }
+  });
+
+  it("asks a machine that really is slow less and less often", () => {
     const pacer = new Pacer(takes, levels.length - 2);
-    const first = run(pacer, 144, 5, () => 5);
-    run(pacer, 60, 10, () => 5, first.end);
-    expect([pacer.every, pacer.level]).toEqual([1, 0]);
+    let { end } = run(pacer, 60, 20, () => takes[pacer.level]);
+    const uneven: number[] = [];
+    for (let minute = 0; minute < 6; minute += 1) {
+      const part = on(pacer, end, 60, 60, () => takes[pacer.level]);
+      end = part.end;
+      uneven.push(part.gaps.filter((gap) => gap !== 2).length / part.gaps.length);
+    }
+    expect(uneven[0]).toBeLessThan(0.12);
+    expect(uneven[3] + uneven[4] + uneven[5]).toBeLessThan(0.08);
+  });
+
+  it("knows a screen that slows down, or a browser saving power, from a slow machine, whenever it happens", () => {
+    for (const [from, to] of [[144, 60], [165, 60], [120, 60], [60, 30], [120, 30], [144, 30]]) {
+      for (let after = 5; after < 6; after += 0.043) {
+        const pacer = new Pacer(takes, levels.length - 2);
+        const first = run(pacer, from, after, () => 5);
+        const second = on(pacer, first.end, to, 8, () => 5);
+        const where = `${from} to ${to} Hz after ${after.toFixed(2)} s`;
+        expect([pacer.level, pacer.every], where).toEqual([0, 1]);
+        expect(new Set(second.tail), where).toEqual(new Set([1]));
+        on(pacer, second.end, from, 25, () => 5);
+        expect([pacer.level, (pacer.every * 1000) / from < 17.5], `and back, ${where}`).toEqual([0, true]);
+      }
+    }
+  });
+
+  it("knows a slow machine from a slow screen when its pictures happen to be regular", () => {
+    const pacer = new Pacer(takes, levels.length - 2);
+    // Two refreshes each, without fail: just what a 30 Hz screen looks like.
+    run(pacer, 60, 10, () => (30 * takes[pacer.level]) / takes[0]);
+    expect(pacer.level).toBeGreaterThan(0);
+  });
+
+  it("helps a machine that takes a third of a second over a picture", () => {
+    const pacer = new Pacer(takes, levels.length - 2);
+    const { gaps } = run(pacer, 60, 40, () => (320 * takes[pacer.level]) / takes[0]);
+    expect(pacer.level).toBe(levels.length - 1);
+    expect(gaps.at(-1)! * (1000 / 60)).toBeLessThan(160);
+  });
+
+  it("is not put off by a clock that only counts whole milliseconds", () => {
+    for (const hertz of [60, 144, 240]) {
+      const pacer = new Pacer(takes, levels.length - 2);
+      let drawn = 0;
+      for (let i = 0; i < hertz * 20; i += 1) if (pacer.next(Math.round((i * 1000) / hertz + 0.4 * Math.sin(i * 7)), i > 130) !== null) drawn += 1;
+      expect([pacer.level, pacer.every], `${hertz} Hz`).toEqual([0, 1]);
+      expect(drawn).toBeGreaterThan(hertz * 19.8);
+    }
   });
 });
 
