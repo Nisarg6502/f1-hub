@@ -154,7 +154,7 @@ export function TitleCard({
           {!muted && <EnginePicker plain runtime={runtime} />}
           {!muted && (
             <Link href="/ghost#recordings" className="inline-flex min-h-12 items-center px-1 text-[13px] text-warm-200 underline decoration-white/25 underline-offset-4 outline-none hover:text-warm-100 focus-visible:outline-2 focus-visible:outline-flame-light">
-              Who recorded the engines
+              Engine credits
             </Link>
           )}
         </div>
