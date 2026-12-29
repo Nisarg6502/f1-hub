@@ -80,8 +80,9 @@ export function recordClip(runtime: GhostRuntime, options: {
       return;
     }
     const now = performance.now(), since = now - last;
-    // Sixty a second at most, however fast the screen is.
-    if (since < 15) return;
+    // About sixty a second at most, however fast the screen is. A 144 Hz one is
+    // drawn on every 14 ms, and leaving out every second of those would show.
+    if (since < 11.5) return;
     last = now;
     // What the black bars leave, less the sides of a very wide screen.
     const wide = Math.min(screen.width, screen.height * SCOPE);
@@ -104,7 +105,7 @@ export function recordClip(runtime: GhostRuntime, options: {
     pen.fillText(credit, size * 1.4, paper.height - size * 1.3);
 
     if (!recorder) {
-      const stream = paper.captureStream(60);
+      const stream = paper.captureStream();
       if (options.sound) stream.addTrack(options.sound);
       try {
         recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 9_000_000 });

@@ -145,6 +145,32 @@ def heights_from_cars(laps: list[tuple[np.ndarray, np.ndarray]], count: int, len
     return gaussian_filter1d(np.median(stack, axis=0), HEIGHT_SMOOTH_M * count / length, mode="wrap")
 
 
+def level_crossover(centre: np.ndarray, up: np.ndarray, length: float, reach_m: float = 48.0) -> np.ndarray:
+    """Take the sag out of a road where it bridges another part of the same lap.
+
+    At Suzuka every car's height drops two metres over the bridge, and is back
+    fifty metres on: the feed mixes in the road underneath. The bridge is drawn
+    straight from one side of that to the other. The lower road is left alone.
+    """
+    count, spacing = len(centre), length / len(centre)
+    apart = np.linalg.norm(centre[:, None, :2] - centre[None, :, :2], axis=2)
+    index = np.arange(count)
+    along = np.abs(index[:, None] - index[None, :])
+    apart[np.minimum(along, count - along) * spacing < 200] = np.inf
+    i, j = np.unravel_index(np.argmin(apart), apart.shape)
+    if apart[i, j] > spacing or abs(up[i] - up[j]) < 2:
+        return up
+    over = i if up[i] > up[j] else j
+    reach = int(round(reach_m / spacing))
+    offsets = np.arange(-reach, reach + 1)
+    around = (over + offsets) % count
+    ends = up[around[[0, -1]]]
+    deck = ends[0] + (ends[1] - ends[0]) * (offsets + reach) / (2 * reach)
+    out = up.copy()
+    out[around] = np.maximum(up[around], deck)
+    return out
+
+
 def settle_terrain(terrain: dict, centre: np.ndarray, up: np.ndarray, clutter_m: float = CLUTTER_M) -> dict:
     """The ground around a circuit with its buildings taken off, meeting the road.
 

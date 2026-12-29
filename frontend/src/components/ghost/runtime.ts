@@ -11,6 +11,7 @@
 import { Matrix4, type PerspectiveCamera } from "three";
 
 import { getTeamColor } from "@/lib/team-colors";
+import { engineOf, type EngineId } from "@/lib/ghost/engines";
 import { FINE, isWet, type GhostConditions, type WeatherChoice } from "@/lib/ghost/conditions";
 import { emptySample, LapPlayer, type LapSample } from "@/lib/ghost/lap";
 import {
@@ -108,6 +109,8 @@ export interface GhostState {
   paint: RoadPaint;
   /** The weather to show. It never changes the times or the grip. */
   weather: WeatherChoice;
+  /** Which generation's engine to hear. Only the sound changes. */
+  engine: EngineId;
   autoBrake: boolean;
   steerHelp: boolean;
   result: DriveResult | null;
@@ -140,6 +143,14 @@ const emptyFrame = (): CarFrame => ({
   front: 0, rear: 0,
 });
 
+/** From the middle of a car to either axle, metres. */
+const AXLE_M = 1.7;
+/** Nothing that heavy changes direction in less time than this, seconds. */
+const SETTLE_S = 0.1;
+/** How quickly it comes round, per second. Most of it is over in a quarter of one. */
+const SWING_RATE = 15;
+/** The short way round from one heading to another. */
+const turnFrom = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 /** Seconds a car rolls on for after the line, at the most. */
 const AFTER = 12;
 
@@ -208,6 +219,10 @@ export class GhostRuntime {
 
   car: DriveState | null = null;
   private before: DriveState | null = null;
+  /** How far the driven car still has to swing round to where a barrier turned it, and a step ago. */
+  private swing = 0;
+  private swung = 0;
+  private swinging = 0;
   private leftover = 0;
   private recorder: LapRecorder | null = null;
   private world: DriveWorld;
@@ -270,6 +285,7 @@ export class GhostRuntime {
       camera: "director",
       paint: "none",
       weather: "real",
+      engine: engineOf(payload.season),
       autoBrake: true,
       steerHelp: true,
       result: null,
@@ -571,7 +587,8 @@ export class GhostRuntime {
   /** On the approach the car is on rails, so everyone crosses the line together. */
   private placeOnApproach() {
     const { player } = this.target;
-    const speed = player.speedAt(0) / 3.6;
+    // The speed the car alongside comes down to the line at, to the centimetre.
+    const speed = player.inSpeed;
     const line = player.lateralAt(0);
     const i = this.road.indexAt(0);
     // Whichever side of the pole car has more road.
@@ -595,6 +612,7 @@ export class GhostRuntime {
     car.throttle = 1;
     this.car = car;
     this.before = { ...car };
+    this.swing = this.swung = this.swinging = 0;
   }
 
   /** Back on the road, pointing the right way, clock still running. */
@@ -607,6 +625,7 @@ export class GhostRuntime {
     settleGear(placed, this.payload.gearRatios);
     this.car = placed;
     this.before = { ...placed };
+    this.swing = this.swung = this.swinging = 0;
     this.wrongWay = 0;
     this.trailCount = 0;
     this.cut += 1;
@@ -667,7 +686,13 @@ export class GhostRuntime {
     this.before = { ...car };
     this.applied = this.assisted(car);
     const from = car.progress;
+    const facing = car.heading;
     step(car, this.applied, this.world, STEP);
+    this.swung = this.swing;
+    // A barrier turns it to face down the road at once. It is seen to come round.
+    if (car.impact > 0) this.swing += turnFrom(car.heading, facing);
+    this.swinging -= (2 * this.swinging + this.swing * SWING_RATE) * SWING_RATE * STEP;
+    this.swing += this.swinging * STEP;
     const start = this.t;
     this.t += STEP;
     const { length } = this.road;
@@ -839,17 +864,23 @@ export class GhostRuntime {
     const { player, sample, frame } = actor;
     const t = this.clock;
     player.sample(t, sample);
-    const here = this.road.pose(sample.s, sample.lat, this.scratch);
-    const h = 0.05;
-    const next = this.road.pose(player.distanceAt(t + h), player.lateralAt(t + h), this.ahead);
-    let fx = next.x - here.x, fy = next.y - here.y, fz = next.z - here.z;
-    const length = Math.hypot(fx, fy, fz);
-    if (length > 0.05) {
-      fx /= length; fy /= length; fz /= length;
-    } else {
-      fx = here.tx; fy = here.ty; fz = here.tz;
-    }
     const speed = sample.speed / 3.6;
+    // Both axles are on the line it drove, so it points from one to the other.
+    // At speed, over a little longer than that: the road is known to 10 cm, and
+    // at 300 km/h that much unevenness would have it shaking its head.
+    const h = Math.max(AXLE_M / Math.max(6, speed), SETTLE_S);
+    const front = this.road.pose(player.distanceAt(t + h), player.lateralAt(t + h), this.ahead);
+    let fx = front.x, fy = front.y, fz = front.z;
+    const back = this.road.pose(player.distanceAt(t - h), player.lateralAt(t - h), this.ahead);
+    fx -= back.x; fy -= back.y; fz -= back.z;
+    const here = this.road.pose(sample.s, sample.lat, this.scratch);
+    // As it comes to a stop the two are in the same place, and say nothing. It
+    // goes by the road instead, more and more over its last length.
+    const apart = Math.hypot(fx, fy, fz), sure = Math.min(1, apart / AXLE_M);
+    const own = apart > 1e-6 ? sure / apart : 0;
+    fx = fx * own + here.tx * (1 - sure);
+    fy = fy * own + here.ty * (1 - sure);
+    fz = fz * own + here.tz * (1 - sure);
     const accel = (player.speedAt(t + 0.12) - player.speedAt(t - 0.12)) / 3.6 / 0.24;
     const bend = this.road.curvatureAt(sample.s + 2);
     this.write(frame, here, fx, fy, fz, bend, speed, accel);
@@ -880,7 +911,8 @@ export class GhostRuntime {
     here.x = lerp(before.x, car.x);
     here.y = lerp(before.y, car.y);
     here.z = lerp(before.z, car.z);
-    const heading = lerp(before.heading, car.heading);
+    const was = before.heading + this.swung;
+    const heading = was + turnFrom(was, car.heading + this.swing) * blend;
     const fx = Math.cos(heading), fz = Math.sin(heading);
     // Climb with the road, whichever way the nose is pointing.
     const slope = here.ty * (fx * here.tx + fz * here.tz) + here.ry * (fx * here.rx + fz * here.rz);

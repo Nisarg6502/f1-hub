@@ -2,6 +2,7 @@
 
 import type { Road } from "@/lib/ghost/road";
 import { RAILS, type GhostSurroundings } from "@/lib/ghost/surroundings";
+import type { Crossover } from "./crossover";
 import type { Ground } from "./ground";
 import { Solid, type Point } from "./solids";
 
@@ -9,9 +10,11 @@ import { Solid, type Point } from "./solids";
 export const BIT = { concrete: 0, steel: 1, banner: 2, lamp: 3, fence: 4, hedge: 5, rail: 6, white: 7, flag: 8 } as const;
 
 /** Bridges over the lap. Footbridges carry a banner; roads carry on past the fence. */
-export function buildBridges(map: GhostSurroundings, road: Road, ground: Ground): Solid {
+export function buildBridges(map: GhostSurroundings, road: Road, ground: Ground, crossovers: readonly Crossover[] = []): Solid {
   const out = new Solid();
   map.bridges.forEach(({ p, way, w, s, foot }, id) => {
+    // On the map the lap is a bridge over itself. That one is built already, and it is the road.
+    if (crossovers.some(({ under }) => Math.abs(under * road.spacing - s) < 25)) return;
     const i = road.indexAt(s);
     const x = p[0] / 10, z = -p[1] / 10, dx = way[0], dz = -way[1];
     // Clear of the wall on both sides, measured the way the bridge goes.

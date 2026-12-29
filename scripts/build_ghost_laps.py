@@ -294,6 +294,7 @@ def bake_round(year: int, round_no: int) -> tuple[dict, dict]:
     )
     # The feed's zero is its own; keep the survey's, which the ground is drawn to.
     laid["up"] = heights + (np.median(laid["up"] - heights) if source else 0.0)
+    laid["up"] = road.level_crossover(laid["centre"], laid["up"], length)
     try:
         filled = repair.thaw(raws, [s for s, _ in placed], length)
     except repair.CannotRepair as error:

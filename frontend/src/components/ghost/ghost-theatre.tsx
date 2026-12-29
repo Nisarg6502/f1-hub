@@ -139,6 +139,10 @@ function Stage({ entry, runtime, around, art }: Loaded & { entry: GhostManifestE
   useEachFrame(runtime, (dt) => audio.update(runtime, dt));
 
   useEffect(() => {
+    if (process.env.NODE_ENV !== "production") (window as unknown as { __audio: unknown }).__audio = audio;
+  }, [audio]);
+
+  useEffect(() => {
     const visibility = () => (document.hidden ? audio.suspend() : audio.resume());
     document.addEventListener("visibilitychange", visibility);
     return () => {

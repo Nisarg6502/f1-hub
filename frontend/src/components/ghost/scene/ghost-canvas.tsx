@@ -7,6 +7,7 @@ import { EffectComposer } from "@react-three/postprocessing";
 import type { EffectComposer as Composer } from "postprocessing";
 import { Source, WebGLRenderTarget, type Camera, type DepthTexture, type Group, type Material, type Scene } from "three";
 
+import { Pacer } from "@/lib/ghost/pacer";
 import type { GhostRuntime } from "../runtime";
 import type { GhostArt, GhostWorld } from "../scenery";
 import { grainTexture } from "./air";
@@ -19,6 +20,29 @@ import { Mist, useWakes, Wakes } from "./mist";
 import { Probe } from "./probe";
 import { Droplets, Rain, Sparks } from "./weather";
 import World, { type Quality, type WorldData } from "./world";
+
+/** Has a frame drawn in step with the screen, and timed by it. */
+function Beat({ settled }: { settled: boolean }) {
+  const advance = useThree((state) => state.advance);
+  const judging = useRef(settled);
+  useEffect(() => {
+    judging.current = settled;
+  }, [settled]);
+  useEffect(() => {
+    const pacer = new Pacer();
+    let request = 0, elapsed = 0;
+    const beat = (now: number) => {
+      request = requestAnimationFrame(beat);
+      const dt = pacer.next(now, judging.current);
+      if (dt === null) return;
+      elapsed += dt;
+      advance(elapsed);
+    };
+    request = requestAnimationFrame(beat);
+    return () => cancelAnimationFrame(request);
+  }, [advance]);
+  return null;
+}
 
 /** Moves the clock before anything reads it. */
 function Clock({ runtime }: { runtime: GhostRuntime }) {
@@ -206,6 +230,7 @@ export default function GhostCanvas({
 
   return (
     <Canvas
+      frameloop="never"
       shadows
       dpr={[Math.min(1, dpr), dpr]}
       camera={{ fov: 50, near: 0.25, far: 20000, position: [0, 200, 0] }}
@@ -214,8 +239,9 @@ export default function GhostCanvas({
       style={{ touchAction: "none" }}
     >
       {/* Loading is slow on any machine, and says nothing about how it will run. */}
-      {shown && <PerformanceMonitor onDecline={() => setStrain((value) => Math.min(3, value + 1))} flipflops={4} />}
+      {shown && <PerformanceMonitor onDecline={() => setStrain((value) => Math.min(3, value + 1))} flipflops={4} bounds={() => [50, 100]} />}
       {!warm && <Hold />}
+      <Beat settled={shown} />
       <Clock runtime={runtime} />
       <Drawn runtime={runtime} />
       <World runtime={runtime} around={around} art={art} quality={wanted} onReady={ready} />

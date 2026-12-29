@@ -228,11 +228,11 @@ export function buildVerges(road: Road): BufferGeometry[] {
  * A bank down from the foot of the barrier, where the ground outside is a good
  * deal lower: the lap runs along a terrace there, and has to stand on something.
  */
-export function buildSkirts(road: Road, ground: Ground): BufferGeometry[] {
+export function buildSkirts(road: Road, ground: Ground, overAir: (i: number, side: -1 | 1) => boolean = () => false): BufferGeometry[] {
   return ([-1, 1] as const).map((side) => {
     const half = side === -1 ? road.halfLeft : road.halfRight;
     const wall = side === -1 ? road.wallLeft : road.wallRight;
-    const at: number[] = [], index: number[] = [], open: boolean[] = [];
+    const at: number[] = [], index: number[] = [], open: boolean[] = [], air: boolean[] = [];
     for (let row = 0; row <= road.count; row += 2) {
       const i = row % road.count;
       const lat = side * (half[i] + wall[i] + 0.34);
@@ -240,13 +240,14 @@ export function buildSkirts(road: Road, ground: Ground): BufferGeometry[] {
       const y = road.center[i * 3 + 1] + road.rise(i, lat);
       const foot = ground.heightAt(x, z);
       open.push(foot < y - 0.9);
+      air.push(overAir(i, side));
       // Battered back a little, as banks are.
       const out = side * Math.min(3, (y - foot) * 0.2);
       at.push(x, y - 0.06, z, x + road.right[i * 3] * out, foot - 1.6, z + road.right[i * 3 + 2] * out);
     }
     for (let row = 0; row < open.length - 1; row += 1) {
       const v = row * 2;
-      if (open[row] || open[row + 1]) index.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
+      if ((open[row] || open[row + 1]) && !(air[row] || air[row + 1])) index.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
     }
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(new Float32Array(at), 3));

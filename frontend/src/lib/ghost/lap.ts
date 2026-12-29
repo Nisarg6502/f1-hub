@@ -34,15 +34,106 @@ export const emptySample = (): LapSample => ({
   finished: false,
 });
 
-const MAX_RPM = 12_400;
+const MAX_RPM = 12_700;
+/** Drivers change up about here. */
+const SHIFT_RPM = 12_000;
+/** The feed looks at the gear about four times a second, so a change is recorded up to this late. */
+const LATE_S = 0.4;
+/** Distances are stored in decimetres, so the real one is within this of it, metres. */
+const S_ROUNDING = 0.05;
+/** Seconds a car goes on drifting across the road once its lap is over. */
+const DRIFT_S = 0.6;
+
+/**
+ * A smooth curve through points that need not be evenly spaced in time.
+ *
+ * The natural cubic spline: not only the value but how fast it changes, and how
+ * fast that does, run on from one stored sample to the next. There are only
+ * five samples a second, and anything less shows as a twitch at each of them.
+ */
+class Curve {
+  /** How fast the value is changing at each point. */
+  private readonly slope: Float64Array;
+
+  /** `onward`: it never goes back, so nor may anything between two points. */
+  constructor(private readonly at: Float64Array, private readonly value: Float64Array, onward = false) {
+    const n = at.length;
+    const bend = new Float64Array(n);
+    // The usual sweep down and back up for a tridiagonal system.
+    const upper = new Float64Array(n);
+    for (let i = 1; i < n - 1; i += 1) {
+      const before = at[i] - at[i - 1], after = at[i + 1] - at[i];
+      const share = before / (before + after);
+      const pivot = share * upper[i - 1] + 2;
+      upper[i] = (share - 1) / pivot;
+      const slopes = (value[i + 1] - value[i]) / after - (value[i] - value[i - 1]) / before;
+      bend[i] = ((6 * slopes) / (before + after) - share * bend[i - 1]) / pivot;
+    }
+    for (let i = n - 2; i >= 0; i -= 1) bend[i] = upper[i] * bend[i + 1] + bend[i];
+    this.slope = Float64Array.from({ length: n }, (_, i) => {
+      const k = Math.min(i, n - 2), h = at[k + 1] - at[k], whole = (value[k + 1] - value[k]) / h;
+      return i === k ? whole - (h * (2 * bend[k] + bend[k + 1])) / 6 : whole + (h * (bend[k] + 2 * bend[k + 1])) / 6;
+    });
+    if (!onward) return;
+    // A car that stops makes the curve ripple through where it stood, a hand's
+    // breadth back and forth. This much slope and no more keeps it going one way.
+    for (let i = 0; i < n; i += 1) {
+      const before = i > 0 ? (value[i] - value[i - 1]) / (at[i] - at[i - 1]) : Infinity;
+      const after = i < n - 1 ? (value[i + 1] - value[i]) / (at[i + 1] - at[i]) : Infinity;
+      this.slope[i] = Math.max(0, Math.min(this.slope[i], 3 * Math.max(0, Math.min(before, after))));
+    }
+  }
+
+  private segment(t: number): number {
+    let lo = 0, hi = this.at.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (this.at[mid] <= t) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  valueAt(t: number): number {
+    const i = this.segment(t), h = this.at[i + 1] - this.at[i], u = (t - this.at[i]) / h, v = 1 - u;
+    return (1 + 2 * u) * v * v * this.value[i] + u * v * v * h * this.slope[i]
+      + (3 - 2 * u) * u * u * this.value[i + 1] - u * u * v * h * this.slope[i + 1];
+  }
+
+  slopeAt(t: number): number {
+    const i = this.segment(t), h = this.at[i + 1] - this.at[i], u = (t - this.at[i]) / h, v = 1 - u;
+    return (6 * u * v * (this.value[i + 1] - this.value[i])) / h
+      + v * (v - 2 * u) * this.slope[i] + u * (u - 2 * v) * this.slope[i + 1];
+  }
+}
+
+/** The smoothest run of distances that would still have been rounded to these. */
+function unround(stored: Float64Array): Float64Array {
+  let out = Float64Array.from(stored);
+  for (let pass = 0; pass < 12; pass += 1) {
+    const from = out;
+    out = Float64Array.from(from);
+    for (let i = 2; i < stored.length - 3; i += 1) {
+      const fitted = (-3 * (from[i - 2] + from[i + 2]) + 12 * (from[i - 1] + from[i + 1]) + 17 * from[i]) / 35;
+      out[i] = Math.max(stored[i] - S_ROUNDING, Math.min(stored[i] + S_ROUNDING, fitted));
+    }
+  }
+  // Standing still, what is left of the rounding must not have it creep back.
+  for (let i = 1; i < out.length; i += 1) if (stored[i] >= stored[i - 1]) out[i] = Math.max(out[i], out[i - 1]);
+  return out;
+}
 
 export class LapPlayer {
   readonly seconds: number;
   readonly count: number;
   private readonly dt: number;
-  private readonly s: Float32Array;
-  private readonly lat: Float32Array;
+  private readonly along: Curve;
+  private readonly across: Curve;
   private readonly v: Float32Array;
+  private readonly gears: readonly (readonly [number, number])[];
+  /** m/s over the line, at the start of the lap and at the end of it. */
+  readonly inSpeed: number;
+  private readonly outSpeed: number;
 
   constructor(
     readonly lap: GhostLap,
@@ -53,9 +144,48 @@ export class LapPlayer {
     this.dt = dt;
     this.seconds = lap.seconds;
     this.count = lap.s_dm.length;
-    this.s = Float32Array.from(lap.s_dm, (value) => value / 10);
-    this.lat = Float32Array.from(lap.lat_cm, (value) => value / 100);
     this.v = Float32Array.from(lap.v);
+    // The last sample sits on the lap time, off the grid. Where it falls right
+    // after the one before, a few centimetres of rounding between the two would
+    // be metres a second, so that one goes.
+    const last = this.count - 1;
+    const kept = Array.from({ length: this.count }, (_, i) => i)
+      .filter((i) => i !== last - 1 || last < 3 || this.seconds - i * dt > dt * 0.5);
+    const at = Float64Array.from(kept, (i) => this.timeOf(i));
+    this.along = new Curve(at, unround(Float64Array.from(kept, (i) => lap.s_dm[i] / 10)), true);
+    this.across = new Curve(at, Float64Array.from(kept, (i) => lap.lat_cm[i] / 100));
+    this.inSpeed = Math.max(1, this.along.slopeAt(0));
+    this.outSpeed = Math.max(1, this.along.slopeAt(this.seconds));
+    this.gears = this.whenChanged();
+  }
+
+  /**
+   * The gear changes, put back to when they must have happened.
+   *
+   * By the time a change up is recorded the old gear would have been doing well
+   * over the revs anybody uses, and by the time one down is, sometimes the new
+   * one would. The speed says when each was at the usual figure.
+   */
+  private whenChanged(): (readonly [number, number])[] {
+    const { gears } = this.lap;
+    const out: [number, number][] = [];
+    const revs = (gear: number, t: number) => this.speedAt(t) * this.ratioOf(gear);
+    gears.forEach(([recorded, gear], i) => {
+      let at = recorded;
+      if (i > 0) {
+        const from = gears[i - 1][1];
+        const first = Math.max(out[i - 1][0] + 0.06, recorded - LATE_S);
+        const last = Math.min((gears[i + 1]?.[0] ?? this.seconds) - 0.06, recorded + LATE_S / 2);
+        if (gear > from) while (at - 0.01 > first && revs(from, at) > SHIFT_RPM) at -= 0.01;
+        else while (at + 0.01 < last && revs(gear, at) > SHIFT_RPM) at += 0.01;
+      }
+      out.push([at, gear]);
+    });
+    return out;
+  }
+
+  private ratioOf(gear: number): number {
+    return this.ratios[String(gear)] ?? 40;
   }
 
   /** Time of stored sample `i`. The last one sits on the lap time, off the grid. */
@@ -76,34 +206,9 @@ export class LapPlayer {
    * appearing and vanishing on it.
    */
   distanceAt(t: number): number {
-    if (t <= 0) return (this.v[0] / 3.6) * t;
-    if (t >= this.seconds) {
-      return this.length + (this.v[this.count - 1] / 3.6) * (t - this.seconds);
-    }
-    const i = this.segmentAt(t);
-    const t0 = this.timeOf(i);
-    const t1 = this.timeOf(i + 1);
-    const h = t1 - t0;
-    const u = (t - t0) / h;
-    const s0 = this.s[i];
-    const s1 = this.s[i + 1];
-    // Cubic Hermite through the stored distances, using neighbouring slopes.
-    // Linear interpolation would hold the speed constant for a fifth of a
-    // second at a time, and the eye reads that as a stutter in the chase view.
-    const slope = (s1 - s0) / h;
-    const before = i > 0 ? (s0 - this.s[i - 1]) / (t0 - this.timeOf(i - 1)) : slope;
-    const after =
-      i + 2 < this.count ? (this.s[i + 2] - s1) / (this.timeOf(i + 2) - t1) : slope;
-    const m0 = Math.min((before + slope) / 2, 3 * slope) * h;
-    const m1 = Math.min((after + slope) / 2, 3 * slope) * h;
-    const u2 = u * u;
-    const u3 = u2 * u;
-    return (
-      (2 * u3 - 3 * u2 + 1) * s0 +
-      (u3 - 2 * u2 + u) * m0 +
-      (-2 * u3 + 3 * u2) * s1 +
-      (u3 - u2) * m1
-    );
+    if (t <= 0) return this.inSpeed * t;
+    if (t >= this.seconds) return this.length + this.outSpeed * (t - this.seconds);
+    return this.along.valueAt(t);
   }
 
   private channel(values: ArrayLike<number>, t: number): number {
@@ -116,23 +221,12 @@ export class LapPlayer {
   }
 
   lateralAt(t: number): number {
-    if (t <= 0 || t >= this.seconds) return this.channel(this.lat, t);
-    const i = this.segmentAt(t);
-    const t0 = this.timeOf(i);
-    const u = (t - t0) / (this.timeOf(i + 1) - t0);
-    // Catmull-Rom, for the same reason as the distance: a kink in the line at
-    // every stored sample is visible from behind the car.
-    const p0 = this.lat[Math.max(0, i - 1)];
-    const p1 = this.lat[i];
-    const p2 = this.lat[i + 1];
-    const p3 = this.lat[Math.min(this.count - 1, i + 2)];
-    return (
-      0.5 *
-      (2 * p1 +
-        (p2 - p0) * u +
-        (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u +
-        (3 * p1 - p0 - 3 * p2 + p3) * u * u * u)
-    );
+    // Outside the lap it carries on across the road the way it was going, and settles.
+    const drift = (from: number, for_: number) =>
+      this.across.valueAt(from) + this.across.slopeAt(from) * Math.sign(for_) * DRIFT_S * (1 - Math.exp(-Math.abs(for_) / DRIFT_S));
+    if (t <= 0) return drift(0, t);
+    if (t >= this.seconds) return drift(this.seconds, t - this.seconds);
+    return this.across.valueAt(t);
   }
 
   speedAt(t: number): number {
@@ -140,7 +234,7 @@ export class LapPlayer {
   }
 
   gearAt(t: number): number {
-    const { gears } = this.lap;
+    const { gears } = this;
     let gear = gears.length ? gears[0][1] : 1;
     for (const [at, value] of gears) {
       if (at > t) break;
@@ -158,8 +252,10 @@ export class LapPlayer {
    * ratios themselves are measured from the round's real rpm trace.
    */
   rpmAt(t: number): number {
-    const ratio = this.ratios[String(this.gearAt(t))] ?? 40;
-    return Math.min(MAX_RPM, Math.max(4200, this.speedAt(t) * ratio));
+    const revs = this.speedAt(t) * this.ratioOf(this.gearAt(t));
+    // Still climbing at the top, if ever more slowly: a note that sticks there sounds broken.
+    const over = MAX_RPM - SHIFT_RPM;
+    return Math.max(4200, revs > SHIFT_RPM ? SHIFT_RPM + over * Math.tanh((revs - SHIFT_RPM) / (over * 1.6)) : revs);
   }
 
   pedalsAt(t: number): { throttle: number; braking: boolean } {
@@ -182,24 +278,13 @@ export class LapPlayer {
 
   /** When this car was `s` metres past the line. The inverse of `distanceAt`. */
   timeAt(s: number): number {
-    if (s <= 0) return s / Math.max(1, this.v[0] / 3.6);
-    if (s >= this.length) {
-      return this.seconds + (s - this.length) / Math.max(1, this.v[this.count - 1] / 3.6);
-    }
-    let lo = 0;
-    let hi = this.count - 1;
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (this.s[mid] <= s) lo = mid;
-      else hi = mid;
-    }
-    // Two bisection-ish refinements on the smooth curve: the stored samples are
-    // up to 19 m apart, and a gap in thousandths needs better than that.
-    let a = this.timeOf(lo);
-    let b = this.timeOf(hi);
-    for (let k = 0; k < 18; k += 1) {
+    if (s <= 0) return s / this.inSpeed;
+    if (s >= this.length) return this.seconds + (s - this.length) / this.outSpeed;
+    let a = 0;
+    let b = this.seconds;
+    for (let k = 0; k < 26; k += 1) {
       const mid = (a + b) / 2;
-      if (this.distanceAt(mid) < s) a = mid;
+      if (this.along.valueAt(mid) < s) a = mid;
       else b = mid;
     }
     return (a + b) / 2;

@@ -65,6 +65,8 @@ export interface DriveState {
   speed: number;
   /** Smoothed steering, -1..1. */
   steer: number;
+  /** How fast the wheel is being turned, per second. */
+  hands: number;
   throttle: number;
   brake: number;
   /** Share of the available cornering grip in use, 0..1+. */
@@ -259,6 +261,25 @@ function blur(values: Float32Array, weights: Float32Array, reach: number, fallba
 }
 
 /**
+ * Take the steps out. Where the weights begin, at the end of a straight, `blur`
+ * goes from the lap's average to a corner's own figure within a few metres, and
+ * a car that doubles its grip half-way through turning in jerks round.
+ */
+function graded(values: Float32Array, reach: number): Float32Array {
+  const n = values.length;
+  return values.map((_, i) => {
+    let sum = 0;
+    let weight = 0;
+    for (let j = -reach; j <= reach; j += 1) {
+      const w = reach + 1 - Math.abs(j);
+      sum += values[(i + j + n) % n] * w;
+      weight += w;
+    }
+    return sum / weight;
+  });
+}
+
+/**
  * Find the car that would do this lap the way the pole car did.
  *
  * Grip is fitted corner by corner: guess, solve the lap, and wherever the answer
@@ -281,6 +302,7 @@ export function calibrate(
 
   let spec: CarSpec = { grip: 1.5, local: new Float32Array(n).fill(1.5), topSpeed };
   const reach = Math.round(35 / road.spacing);
+  const ease = Math.round(30 / road.spacing);
   for (let round = 0; round < 14; round += 1) {
     const { speed } = solve(shape, spec);
     const wanted = new Float32Array(n);
@@ -297,7 +319,7 @@ export function calibrate(
       weight += w;
     }
     const grip = weight > 0 ? sum / weight : spec.grip;
-    spec = { grip, local: blur(wanted, weights, reach, grip), topSpeed };
+    spec = { grip, local: graded(blur(wanted, weights, reach, grip), ease), topSpeed };
   }
 
   const scaled = (by: number): CarSpec => ({ grip: spec.grip * by, local: spec.local.map((g) => g * by), topSpeed });
@@ -328,6 +350,7 @@ export function spawn(road: Road, s: number, lat: number, speed: number): DriveS
     heading: Math.atan2(tz, tx),
     speed,
     steer: 0,
+    hands: 0,
     throttle: 0,
     brake: 0,
     load: 0,
@@ -356,6 +379,10 @@ export interface DriveWorld {
 /** Share of its speed a car loses in a second of rubbing along a barrier. */
 const SCRAPE = 0.75;
 
+/** How sharply the wheel settles where it is wanted, and how quickly hands get moving, per second. */
+const REACH_RATE = 20;
+const HAND_RATE = 32;
+
 const UPSHIFT_RPM = 11_500;
 const DOWNSHIFT_RPM = 7_600;
 
@@ -368,7 +395,12 @@ export function step(car: DriveState, input: DriveInput, world: DriveWorld, dt: 
   // difference between a twitchy car and one a keyboard can place.
   const wanted = Math.max(-1, Math.min(1, input.steer));
   const easing = Math.sign(wanted) !== Math.sign(car.steer) || Math.abs(wanted) < Math.abs(car.steer);
-  car.steer = approach(car.steer, wanted, (easing ? 7 : 3.6 + 1.6 * Math.exp(-v / 30)) * dt);
+  const quickest = easing ? 7 : 3.6 + 1.6 * Math.exp(-v / 30);
+  // An arrow key is all or nothing. Hands are not: they start and stop gently,
+  // and without that the car swings from one lock to the other like a gate.
+  const wish = Math.max(-quickest, Math.min(quickest, (wanted - car.steer) * REACH_RATE));
+  car.hands += (wish - car.hands) * (1 - Math.exp(-dt * HAND_RATE));
+  car.steer = Math.max(-1, Math.min(1, car.steer + car.hands * dt));
   car.throttle = approach(car.throttle, input.throttle, 6 * dt);
   car.brake = approach(car.brake, input.brake, 9 * dt);
 
@@ -440,10 +472,7 @@ export function step(car: DriveState, input: DriveInput, world: DriveWorld, dt: 
   if (moved < -road.length / 2) moved += road.length;
   if (moved > road.length / 2) moved -= road.length;
   car.progress += moved;
-  car.y =
-    road.center[at.index * 3 + 1] +
-    road.tangent[at.index * 3 + 1] * (at.s - at.index * road.spacing) +
-    road.rise(at.index, at.lat);
+  car.y = road.heightAt(at.s, at.lat);
 
   autoShift(car, world.ratios);
   return car;

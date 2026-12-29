@@ -10,6 +10,7 @@ import { forShow, otherWeather } from "@/lib/ghost/conditions";
 import type { CameraId, GhostRuntime } from "../runtime";
 import type { RoadPaint } from "../scene/materials";
 import { CornerName, Instruments } from "./instruments";
+import { EnginePicker } from "./engine-picker";
 import { Minimap } from "./minimap";
 import { NameTags } from "./name-tags";
 import { MainButton, RoundButton, Segments, useGhost } from "./shared";
@@ -91,6 +92,7 @@ export function WatchHud({
         <RoundButton label={muted ? "Turn sound on" : "Turn sound off"} active={!muted} onClick={onMute}>
           {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </RoundButton>
+        <EnginePicker runtime={runtime} className="max-sm:hidden" />
         <RoundButton label="See it as a film" className="sm:hidden" onClick={() => runtime.film(true)}><Clapperboard size={18} /></RoundButton>
         <div className="hidden items-center gap-3 sm:flex">
           <RoundButton label="Full screen" onClick={toggleFullscreen}><Maximize size={18} /></RoundButton>

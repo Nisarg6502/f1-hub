@@ -43,6 +43,9 @@ export interface RoadPose {
   nz: number;
 }
 
+/** Which samples are round a place, and their weights. */
+interface Around { a: number; b: number; c: number; d: number; wa: number; wb: number; wc: number; wd: number }
+
 export const emptyPose = (): RoadPose => ({
   x: 0, y: 0, z: 0, tx: 1, ty: 0, tz: 0, rx: 0, ry: 0, rz: 1, nx: 0, ny: 1, nz: 0,
 });
@@ -163,6 +166,10 @@ export class Road {
     }
     this.diagonal = Math.hypot(this.max.x - this.min.x, this.max.z - this.min.z);
 
+    // Zandvoort goes from flat to 18 degrees in thirty metres, but not at a crease.
+    const banking = Float32Array.from({ length: count }, (_, k) =>
+      (track.bank_ddeg ? (linear(track.bank_ddeg, Math.floor(k / factor), (k % factor) / factor) / 10) * (Math.PI / 180) : 0));
+    if (track.bank_ddeg) soften(banking, 1, 0, metres(12));
     for (let k = 0; k < count; k += 1) {
       const a = ((k - 1 + count) % count) * 3;
       const b = ((k + 1) % count) * 3;
@@ -179,10 +186,7 @@ export class Road {
       let nx = ry * tz - rz * ty;
       let ny = rz * tx - rx * tz;
       let nz = rx * ty - ry * tx;
-      const bank = track.bank_ddeg
-        ? (linear(track.bank_ddeg, Math.floor(k / factor), (k % factor) / factor) / 10) *
-          (Math.PI / 180)
-        : 0;
+      const bank = banking[k];
       if (bank !== 0) {
         const c = Math.cos(bank);
         const s = Math.sin(bank);
@@ -260,14 +264,39 @@ export class Road {
     return this.right[i * 3 + 1] * (lat > 0 ? reach : -reach);
   }
 
+  /**
+   * The four samples round a place, and how much of each.
+   *
+   * A cubic B-spline: its direction and even its bend are continuous. Joining
+   * the samples with straight lines put a corner in the road every metre and a
+   * half, and a car a few metres to one side of the middle flicked its nose out
+   * and back at each of them.
+   */
+  private around(s: number): Around {
+    const wrapped = (((s % this.length) + this.length) % this.length) / this.spacing;
+    const i = Math.floor(wrapped), u = wrapped - i, v = 1 - u, n = this.count;
+    const near = this.near;
+    near.a = (i + n - 1) % n; near.b = i % n; near.c = (i + 1) % n; near.d = (i + 2) % n;
+    near.wa = (v * v * v) / 6;
+    near.wb = (3 * u * u * u - 6 * u * u + 4) / 6;
+    near.wc = (3 * v * v * v - 6 * v * v + 4) / 6;
+    near.wd = (u * u * u) / 6;
+    return near;
+  }
+  private readonly near: Around = { a: 0, b: 0, c: 0, d: 0, wa: 0, wb: 1, wc: 0, wd: 0 };
+
+  /** How high the ground is at a place on (or beside) the road. */
+  heightAt(s: number, lat: number): number {
+    const { a, b, c, d, wa, wb, wc, wd } = this.around(s);
+    const at = (i: number) => this.center[i * 3 + 1] + this.rise(i, lat);
+    return at(a) * wa + at(b) * wb + at(c) * wc + at(d) * wd;
+  }
+
   /** Position and orientation at a place on (or beside) the road. */
   pose(s: number, lat: number, out: RoadPose): RoadPose {
-    const wrapped = (((s % this.length) + this.length) % this.length) / this.spacing;
-    const i = Math.floor(wrapped) % this.count;
-    const j = (i + 1) % this.count;
-    const u = wrapped - Math.floor(wrapped);
+    const { a, b, c, d, wa, wb, wc, wd } = this.around(s);
     const at = (values: Float32Array, axis: number) =>
-      values[i * 3 + axis] + (values[j * 3 + axis] - values[i * 3 + axis]) * u;
+      values[a * 3 + axis] * wa + values[b * 3 + axis] * wb + values[c * 3 + axis] * wc + values[d * 3 + axis] * wd;
 
     let tx = at(this.tangent, 0), ty = at(this.tangent, 1), tz = at(this.tangent, 2);
     let rx = at(this.right, 0), ry = at(this.right, 1), rz = at(this.right, 2);
@@ -281,10 +310,10 @@ export class Road {
     out.ny = rz * tx - rx * tz;
     out.nz = rx * ty - ry * tx;
     out.x = at(this.center, 0) + rx * lat;
-    out.y = at(this.center, 1) + this.rise(i, lat) * (1 - u) + this.rise(j, lat) * u;
+    out.y = this.heightAt(s, lat);
     out.z = at(this.center, 2) + rz * lat;
     // Out where the banking has laid itself down, so does whatever is standing there.
-    const beyond = Math.abs(lat) - (lat > 0 ? this.halfRight[i] : this.halfLeft[i]);
+    const beyond = Math.abs(lat) - this.edgeAt(s, lat > 0 ? 1 : -1);
     if (beyond > 1 && ry !== 0) {
       const level = Math.hypot(rx, rz), left = ry * Math.exp((1 - beyond) / 5);
       const flat = Math.sqrt(Math.max(0, 1 - left * left)) / (level || 1);
@@ -317,14 +346,23 @@ export class Road {
         best = i;
       }
     }
-    const dx = x - this.center[best * 3];
-    const dz = z - this.center[best * 3 + 2];
-    const tx = this.tangent[best * 3];
-    const tz = this.tangent[best * 3 + 2];
-    const flat = Math.hypot(tx, tz) || 1;
-    const along = (dx * tx + dz * tz) / flat;
-    const lat = (dx * -tz + dz * tx) / flat;
-    const s = best * this.spacing + Math.max(-this.spacing, Math.min(this.spacing, along));
+    // Then the place on the curve itself that is square to it. The nearest sample
+    // alone puts a car on the inside of a hairpin half a metre too far back, then
+    // half a metre too far on, and its height and its lap time with it.
+    let s = best * this.spacing;
+    let lat = 0;
+    const reach = this.spacing * 1.5;
+    for (let k = 0; k < 3; k += 1) {
+      const { a, b, c, d, wa, wb, wc, wd } = this.around(s);
+      const at = (values: Float32Array, axis: number) =>
+        values[a * 3 + axis] * wa + values[b * 3 + axis] * wb + values[c * 3 + axis] * wc + values[d * 3 + axis] * wd;
+      const tx = at(this.tangent, 0), tz = at(this.tangent, 2), flat = Math.hypot(tx, tz) || 1;
+      const dx = x - at(this.center, 0), dz = z - at(this.center, 2);
+      lat = (dx * -tz + dz * tx) / flat;
+      const along = (dx * tx + dz * tz) / flat;
+      s += along / Math.max(0.35, 1 - this.curvature[best] * lat);
+      s = Math.max(best * this.spacing - reach, Math.min(best * this.spacing + reach, s));
+    }
     return { index: best, s: ((s % this.length) + this.length) % this.length, lat };
   }
 }

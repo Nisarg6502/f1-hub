@@ -265,5 +265,37 @@ class ConditionsTest(unittest.TestCase):
             self.assertIsNone(found[missing])
 
 
+class Crossover(unittest.TestCase):
+    """A figure of eight, bridging itself in the middle."""
+
+    def setUp(self):
+        t = np.linspace(0, 2 * np.pi, 1400, endpoint=False) + 0.4
+        self.ring = align.resample_ring(np.stack([900 * np.sin(t), 700 * np.sin(2 * t)], axis=1), 1400)
+        self.length = road.ring_length(self.ring)
+        self.spacing = self.length / 1400
+        middle = np.argsort(np.linalg.norm(self.ring, axis=1))
+        self.one = int(middle[0])
+        self.other = int(next(k for k in middle if min(abs(k - self.one), 1400 - abs(k - self.one)) > 200))
+
+    def heights(self, sag: float) -> np.ndarray:
+        up = np.full(1400, 10.0)
+        k = np.arange(1400)
+        up += 8 * np.exp(-(((k - self.other) * self.spacing) / 220) ** 2)
+        return up - sag * np.exp(-(((k - self.other) * self.spacing) / 16) ** 2)
+
+    def test_the_bridge_does_not_sag_towards_the_road_below(self):
+        level = road.level_crossover(self.ring, self.heights(2.0), self.length)
+        self.assertLess(np.abs(level - self.heights(0.0)).max(), 0.5)
+        self.assertEqual(level[self.one], 10.0)
+
+    def test_a_bridge_with_nothing_wrong_with_it_is_left_alone(self):
+        np.testing.assert_allclose(road.level_crossover(self.ring, self.heights(0.0), self.length), self.heights(0.0))
+
+    def test_a_circuit_that_never_crosses_itself_is_left_alone(self):
+        ring = oval()
+        up = np.linspace(0, 9, len(ring))
+        self.assertIs(road.level_crossover(ring, up, road.ring_length(ring)), up)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,7 @@ import { formatGap, formatLap } from "@/lib/ghost/lap";
 import type { GhostAudio } from "../audio";
 import { BARS, canClip, CLIP_SECONDS, recordClip, SCOPE, type Clip } from "../clip";
 import { RUN_IN, type GhostRuntime } from "../runtime";
+import { EnginePicker } from "./engine-picker";
 import { PANEL, RoundButton, useEachFrame, useGhost, write } from "./shared";
 import { everyone } from "./tower";
 import { changeWeather, toggleFullscreen } from "./watch-hud";
@@ -177,6 +178,7 @@ export function CinemaHud({
         <RoundButton label={muted ? "Turn sound on" : "Turn sound off"} active={!muted} onClick={onMute}>
           {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </RoundButton>
+        <EnginePicker runtime={runtime} />
         <RoundButton label="Full screen" className="hidden sm:grid" onClick={toggleFullscreen}><Maximize size={18} /></RoundButton>
         {able && (
           <button
